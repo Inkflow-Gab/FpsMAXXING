@@ -7,7 +7,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.Shadows
 import android.content.Context
 
 /**
@@ -39,7 +38,6 @@ class MainActivityLaunchTest {
     @Test
     fun hudWindowsInflateWithTheOverlayPermissionGranted() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        Shadows.shadowOf(android.provider.Settings::class.java)
         org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
         val controller = Robolectric.buildService(GameSpaceService::class.java)
         controller.create().startCommand(0, 0)
