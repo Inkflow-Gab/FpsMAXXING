@@ -1,3 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#0B0F14</color>
+
+    <!-- HUD palette: readable over a game, no theme dependency because the overlay window
+         does not inherit the Activity theme's dynamic colors. -->
+    <color name="hud_good">#4DE1A0</color>
+    <color name="hud_warm">#FFD166</color>
+    <color name="hud_hot">#FF8A5B</color>
+    <color name="hud_critical">#FF5C5C</color>
+    <color name="hud_muted">#8FA79B</color>
+    <color name="hud_surface">#0B0F14</color>
+    <color name="hud_stroke">#2A343D</color>
+
+    <color name="boost_ok">#4DE1A0</color>
+    <color name="boost_fail">#FF6B6B</color>
+    <color name="boost_note">#9AA7B0</color>
 </resources>

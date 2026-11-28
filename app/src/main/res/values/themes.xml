@@ -1,3 +1,18 @@
 <resources>
-    <style name="Theme.FpsChanger" parent="Theme.Material3Expressive.DynamicColors.DayNight.NoActionBar" />
+    <style name="Theme.FpsChanger" parent="Theme.Material3Expressive.DynamicColors.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!--
+        The floating HUD is inflated by a Service with no Activity theme. Material components
+        read ?attr/colorSurface, ?attr/colorOutline and friends, so without a Material theme
+        MaterialCardView/MaterialButton throw on inflation and the service dies. The HUD uses
+        its own explicit colours, so a Material 3 base is all it needs.
+    -->
+    <style name="Theme.FpsChanger.Overlay" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

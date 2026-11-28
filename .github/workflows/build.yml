@@ -3,11 +3,17 @@ name: Build APK
 on:
   push:
     branches:
-      - arena/d06fccd7-fpsmaxxing
+      - main
+      - 'arena/**'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a public release for this build (off by default)'
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,6 +35,32 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.1'
+
+      # Styles cannot carry android:layout_* attributes (they are layout params, applied by the
+      # parent), so a layout-only style used without explicit width/height crashes inflation at
+      # runtime. This gate fails the build instead of the app.
+      - name: Check every view declares layout params
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          A = '{http://schemas.android.com/apk/res/android}'
+          bad = []
+          for path in sorted(glob.glob("app/src/main/res/layout/*.xml")):
+              root = ET.parse(path).getroot()
+              for el in root.iter():
+                  if not isinstance(el.tag, str):
+                      continue
+                  tag = el.tag.split('}')[-1]
+                  if tag in ('include', 'merge', 'requestFocus'):
+                      continue
+                  if A + 'layout_width' not in el.attrib or A + 'layout_height' not in el.attrib:
+                      bad.append((path, tag, el.attrib.get(A + 'id', '(no id)')))
+          for b in bad:
+              print("::error file=%s,line=1,title=Missing layout params::%s %s needs layout_width and layout_height" % b)
+          print(f"{len(bad)} element(s) missing layout params")
+          sys.exit(1 if bad else 0)
+          PY
 
       - name: Build APK
         shell: bash
@@ -68,9 +100,56 @@ jobs:
               print(f"::error file=.github/workflows/build.yml,line=1,title=Gradle output::{escaped}")
           PY
 
+      - name: Report unit test failures
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for path in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              for case in ET.parse(path).iter("testcase"):
+                  for f in list(case):
+                      if f.tag in ("failure", "error"):
+                          msg = " ".join(((f.get("message") or "") + " " + (f.text or "")).split())[:500]
+                          print("::error title=" + str(case.get("name")) + "::" + msg)
+          PY
+
+      - name: Name the APK for a direct download
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$src" "app/build/outputs/apk/debug/FpsMaxxing-debug.apk"
+          ls -lh app/build/outputs/apk/debug/
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: GameFPSBooster-debug-apk
+          name: FpsMaxxing-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # Publishing is opt-in: a push only builds and uploads the artifact, so a work-in-progress
+      # commit never becomes the public download. Run the workflow manually with
+      # `publish_release` ticked to cut a release.
+      - name: Publish debug APK release
+        if: success() && github.ref != 'refs/heads/main' && github.event.inputs.publish_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="build-$(date -u +%Y%m%d-%H%M%S)"
+          name="FPSMAXXING debug build"
+          notes=$(printf 'Automatic debug build from branch `%s` at commit `%s`.\n\n**Commit:** %s\n**Build run:** https://github.com/%s/actions/runs/%s\n\nDebug-signed build. To install: download the APK below, then allow "Install unknown apps" for your browser or file manager if Android asks.' \
+            "${{ github.ref_name }}" "${{ github.sha }}" "${{ github.event.head_commit.message }}" \
+            "${{ github.repository }}" "${{ github.run_id }}")
+          gh release create "$tag" \
+            --target "${{ github.sha }}" \
+            "app/build/outputs/apk/debug/FpsMaxxing-debug.apk#FpsMaxxing-debug.apk" \
+            --repo "${{ github.repository }}" \
+            --title "$name" \
+            --notes "$notes" \
+            --latest
+          echo "::notice title=Download the APK::https://github.com/${{ github.repository }}/releases/latest"

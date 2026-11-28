@@ -1,7 +1,6 @@
 package official.fps.changer
 
 import android.Manifest
-import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -9,13 +8,14 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
-import android.os.Process
 import android.provider.Settings
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.TextView
@@ -30,41 +30,36 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.slider.Slider
 import rikka.shizuku.Shizuku
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
-    private enum class Preset { MAX, BALANCED, KEEP }
+    private enum class Preset { LOW, BALANCED, KEEP }
     private enum class GameKind { ROBLOX, MOBILE_LEGENDS, OTHER }
 
     private data class GameTarget(
         val name: String,
         val packageName: String,
         val kind: GameKind,
-        val icon: Drawable?
+        val icon: Drawable?,
     )
 
-    private data class ScaleOption(val label: String, val commandValue: String)
-
     private companion object {
-        const val FILE_TMP = "/data/local/tmp/ClientAppSettings.json"
-        const val DIR_PRIVATE = "/data/data/com.roblox.client/files/exe/ClientSettings"
-        const val FILE_PRIVATE = "$DIR_PRIVATE/ClientAppSettings.json"
         const val ROBLOX = "com.roblox.client"
         const val MOBILE_LEGENDS = "com.mobile.legends"
-        val FPS_VALUES = listOf(30, 60, 90, 120, 144, 165, 180, 200, 240)
-        val SCALE_OPTIONS = listOf(
-            ScaleOption("Original resolution (100%)", "disable"),
-            ScaleOption("Slightly lower (90%)", "0.9"),
-            ScaleOption("Lower (80%)", "0.8"),
-            ScaleOption("Lowest (70%)", "0.7")
+        const val FILE_TMP = "/data/local/tmp/ClientAppSettings.json"
+        val SCALE_LABELS = mapOf(
+            "disable" to "100%",
+            "0.9" to "90%",
+            "0.8" to "80%",
+            "0.7" to "70%",
         )
     }
 
-    private lateinit var presetToggle: MaterialButtonToggleGroup
+    // Views
     private lateinit var bottomNavigation: BottomNavigationView
     private lateinit var screenHome: View
     private lateinit var screenBooster: View
@@ -73,17 +68,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var homeGameIcon: ImageView
     private lateinit var homeGameName: TextView
     private lateinit var homeGamePackage: TextView
+    private lateinit var homeLiveFps: TextView
+    private lateinit var homeLiveHint: TextView
+    private lateinit var homeTargetFps: TextView
+    private lateinit var homePanelHz: TextView
+    private lateinit var homeShellBadge: TextView
+    private lateinit var homeShellStatus: TextView
+    private lateinit var homeShellDot: View
+    private lateinit var homeHudDot: View
     private lateinit var homeDeviceInfo: TextView
     private lateinit var homeGameSpaceStatus: TextView
     private lateinit var btnHomeBoost: MaterialButton
     private lateinit var btnHomeChooseGame: MaterialButton
-    private lateinit var btnHomeGameSpace: MaterialButton
+    private lateinit var btnHomeShell: MaterialButton
+    private lateinit var btnHomeHud: MaterialButton
     private lateinit var btnHomeOpenBooster: MaterialButton
+    private lateinit var statCpu: TextView
+    private lateinit var statBattery: TextView
+    private lateinit var statThermal: TextView
+    private lateinit var statDisplay: TextView
+    private lateinit var switchHudHome: MaterialSwitch
     private lateinit var switchGameSpace: MaterialSwitch
     private lateinit var switchAutoBoost: MaterialSwitch
     private lateinit var switchPerformancePriority: MaterialSwitch
     private lateinit var settingsGameSpaceStatus: TextView
     private lateinit var settingsThermalInfo: TextView
+    private lateinit var settingsShellInfo: TextView
     private lateinit var settingsVersion: TextView
     private lateinit var btnOverlayPermission: MaterialButton
     private lateinit var btnUsagePermission: MaterialButton
@@ -93,42 +103,63 @@ class MainActivity : AppCompatActivity() {
     private lateinit var selectedGameIcon: ImageView
     private lateinit var selectedGameName: TextView
     private lateinit var selectedGamePackage: TextView
-    private lateinit var fpsDropdown: MaterialAutoCompleteTextView
-    private lateinit var scaleDropdown: MaterialAutoCompleteTextView
+    private lateinit var fpsSlider: Slider
+    private lateinit var fpsSelectionLabel: TextView
+    private lateinit var scaleToggle: MaterialButtonToggleGroup
     private lateinit var logView: TextView
     private lateinit var screenInfoView: TextView
     private lateinit var gameGuideView: TextView
     private lateinit var actionHintView: TextView
+    private lateinit var stepList: View
     private lateinit var performanceSettings: View
     private lateinit var robloxControls: View
+    private lateinit var presetToggle: MaterialButtonToggleGroup
     private lateinit var btnApplyLaunch: MaterialButton
     private lateinit var btnApply: MaterialButton
     private lateinit var btnReset: MaterialButton
     private lateinit var btnStatus: MaterialButton
+    private lateinit var optionBackgroundAppsHint: TextView
+    private lateinit var switchGameMode: MaterialSwitch
+    private lateinit var switchPreferPerformance: MaterialSwitch
+    private lateinit var switchPrioritize: MaterialSwitch
+    private lateinit var switchStopBackground: MaterialSwitch
+    private lateinit var switchDnd: MaterialSwitch
+    private lateinit var switchDns: MaterialSwitch
+    private lateinit var switchWakeLock: MaterialSwitch
+    private lateinit var switchAnimations: MaterialSwitch
+    private lateinit var switchRefresh: MaterialSwitch
+    private lateinit var switchWifiScan: MaterialSwitch
+    private lateinit var switchCompile: MaterialSwitch
+    private lateinit var switchTrimMemory: MaterialSwitch
+    private lateinit var homeBubbleSize: com.google.android.material.slider.Slider
+    private lateinit var homeBubbleSizeValue: TextView
+    private lateinit var switchPassThrough: MaterialSwitch
+    private lateinit var deckContainer: View
+    private lateinit var consoleCount: TextView
+    private lateinit var btnShareConsole: MaterialButton
+    private lateinit var btnClearConsole: MaterialButton
 
+    private var prefLabelRoblox: String = "Low graphics"
+    private var validationNotice: String? = null
     private var gameTargets: List<GameTarget> = emptyList()
     private lateinit var selectedTarget: GameTarget
     private var currentRefreshHz = 60
     private var maxSupportedHz = 60
-    private var fpsChoices = FPS_VALUES
     private var activeScreen: View? = null
     private var pendingGameSpaceEnable = false
-    private var updatingGameSpaceSwitch = false
-    private var notificationRequestInFlight = false
+    private var syncingUi = false
 
-    private val gamePreferences by lazy {
-        getSharedPreferences(BoostPreferences.PER_GAME_STORE, MODE_PRIVATE)
-    }
-    private val gameSpacePreferences by lazy {
-        getSharedPreferences(BoostPreferences.GAME_SPACE_STORE, MODE_PRIVATE)
-    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val gamePreferences by lazy { getSharedPreferences(BoostPreferences.PER_GAME_STORE, MODE_PRIVATE) }
+    private val gameSpacePreferences by lazy { getSharedPreferences(BoostPreferences.GAME_SPACE_STORE, MODE_PRIVATE) }
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        notificationRequestInFlight = false
         if (pendingGameSpaceEnable) {
             if (!granted) {
-                settingsGameSpaceStatus.text = "Notification permission was declined. Game Space can still run; Android may show its notice in system controls."
+                settingsGameSpaceStatus.text =
+                    "Notification permission was declined. The HUD can still run; Android may hide its notice in system controls."
             }
             activateGameSpace()
         } else {
@@ -138,19 +169,189 @@ class MainActivity : AppCompatActivity() {
 
     private val permListener = Shizuku.OnRequestPermissionResultListener { _, result ->
         log(
-            if (result == PackageManager.PERMISSION_GRANTED) {
-                "Shizuku permission granted. Tap the action again."
-            } else {
-                "Shizuku permission denied."
-            }
+            if (result == PackageManager.PERMISSION_GRANTED) "Shizuku permission granted."
+            else "Shizuku permission denied."
         )
+        updateShellUi()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        CommandLog.install(this)
         setContentView(R.layout.activity_main)
+        bindViews()
+        applyInsets()
 
+        bottomNavigation.setOnItemSelectedListener { item ->
+            navigateTo(
+                when (item.itemId) {
+                    R.id.navBooster -> screenBooster
+                    R.id.navSettings -> screenSettings
+                    R.id.navAbout -> screenAbout
+                    else -> screenHome
+                }
+            )
+            true
+        }
+        bindActions()
+
+        updateDisplayRates()
+        gameTargets = findGameTargets()
+        val savedPackage = gameSpacePreferences.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
+        selectedTarget = gameTargets.firstOrNull { it.packageName == savedPackage }
+            ?: chooseDefaultTarget()
+            ?: GameTarget("No installed games", "", GameKind.OTHER, null)
+        gameSpacePreferences.edit()
+            .putString(BoostPreferences.KEY_SELECTED_PACKAGE, selectedTarget.packageName)
+            .apply()
+
+        activeScreen = screenHome
+        bottomNavigation.selectedItemId = R.id.navHome
+
+        switchGameSpace.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)
+        switchHudHome.isChecked = switchGameSpace.isChecked
+        switchAutoBoost.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)
+        switchPerformancePriority.isChecked =
+            gameSpacePreferences.getBoolean(BoostPreferences.KEY_PERFORMANCE_PRIORITY, true)
+
+        Shizuku.addRequestPermissionResultListener(permListener)
+        PrivilegedShell.detectRoot { mainHandler.post { updateShellUi() } }
+        loadSelectedPlanIntoUi()
+        updateSelectedGameUi()
+        updateGameSpaceUi()
+        updateShellUi()
+
+        if (gameTargets.isEmpty()) {
+            log("No games found. Install a game, then reopen FPSMAXXING.")
+        } else {
+            log("Ready. ${selectedTarget.name} selected. Commands apply to this package only.")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::selectedGameIcon.isInitialized) return
+        updateDisplayRates()
+        updateSelectedGameUi()
+        updateDeviceInfo()
+        updateGameSpaceUi()
+        updateShellUi()
+        renderCommandLog()
+        if (pendingGameSpaceEnable) continuePendingGameSpaceSetup()
+        else if (gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
+            hasOverlayPermission() && hasUsageAccess()
+        ) {
+            startHudService()
+        }
+        startHomeTelemetry()
+        startConsoleRefresh()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mainHandler.removeCallbacks(homeTelemetry)
+        stopConsoleRefresh()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permListener)
+        // The floating HUD outlives this screen; only a user action turns it off.
+        if (gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
+            hasOverlayPermission() && hasUsageAccess()
+        ) {
+            startHudService()
+        }
+        super.onDestroy()
+    }
+
+    // ── View wiring ──────────────────────────────────────────────────────────────
+
+    private fun bindViews() {
+        bottomNavigation = findViewById(R.id.bottomNavigation)
+        screenHome = findViewById(R.id.screenHome)
+        screenBooster = findViewById(R.id.screenBooster)
+        screenSettings = findViewById(R.id.screenSettings)
+        screenAbout = findViewById(R.id.screenAbout)
+
+        homeGameIcon = findViewById(R.id.homeGameIcon)
+        homeGameName = findViewById(R.id.homeGameName)
+        homeGamePackage = findViewById(R.id.homeGamePackage)
+        homeLiveFps = findViewById(R.id.homeLiveFps)
+        homeLiveHint = findViewById(R.id.homeLiveHint)
+        homeTargetFps = findViewById(R.id.homeTargetFps)
+        homePanelHz = findViewById(R.id.homePanelHz)
+        homeShellBadge = findViewById(R.id.homeShellBadge)
+        homeShellStatus = findViewById(R.id.homeShellStatus)
+        homeShellDot = findViewById(R.id.homeShellDot)
+        homeHudDot = findViewById(R.id.homeHudDot)
+        homeDeviceInfo = findViewById(R.id.homeDeviceInfo)
+        homeGameSpaceStatus = findViewById(R.id.homeGameSpaceStatus)
+        btnHomeBoost = findViewById(R.id.btnHomeBoost)
+        btnHomeChooseGame = findViewById(R.id.btnHomeChooseGame)
+        btnHomeShell = findViewById(R.id.btnHomeShell)
+        btnHomeHud = findViewById(R.id.btnHomeHud)
+        btnHomeOpenBooster = findViewById(R.id.btnHomeOpenBooster)
+        statCpu = findViewById(R.id.statCpu)
+        statBattery = findViewById(R.id.statBattery)
+        statThermal = findViewById(R.id.statThermal)
+        statDisplay = findViewById(R.id.statDisplay)
+        switchHudHome = findViewById(R.id.switchHudHome)
+        switchGameSpace = findViewById(R.id.switchGameSpace)
+        switchAutoBoost = findViewById(R.id.switchAutoBoost)
+        switchPerformancePriority = findViewById(R.id.switchPerformancePriority)
+        settingsGameSpaceStatus = findViewById(R.id.settingsGameSpaceStatus)
+        settingsThermalInfo = findViewById(R.id.settingsThermalInfo)
+        settingsShellInfo = findViewById(R.id.settingsShellInfo)
+        settingsVersion = findViewById(R.id.settingsVersion)
+        btnOverlayPermission = findViewById(R.id.btnOverlayPermission)
+        btnUsagePermission = findViewById(R.id.btnUsagePermission)
+        btnNotificationPermission = findViewById(R.id.btnNotificationPermission)
+        btnBatterySettings = findViewById(R.id.btnBatterySettings)
+        btnChooseGame = findViewById(R.id.btnChooseGame)
+        selectedGameIcon = findViewById(R.id.selectedGameIcon)
+        selectedGameName = findViewById(R.id.selectedGameName)
+        selectedGamePackage = findViewById(R.id.selectedGamePackage)
+        fpsSlider = findViewById(R.id.fpsSlider)
+        fpsSelectionLabel = findViewById(R.id.fpsSelectionLabel)
+        scaleToggle = findViewById(R.id.scaleToggle)
+        logView = findViewById(R.id.logView)
+        screenInfoView = findViewById(R.id.screenInfoView)
+        gameGuideView = findViewById(R.id.gameGuideView)
+        actionHintView = findViewById(R.id.actionHintView)
+        stepList = findViewById(R.id.stepList)
+        performanceSettings = findViewById(R.id.performanceSettings)
+        robloxControls = findViewById(R.id.robloxControls)
+        presetToggle = findViewById(R.id.presetToggle)
+        btnApplyLaunch = findViewById(R.id.btnApplyLaunch)
+        btnApply = findViewById(R.id.btnApply)
+        btnReset = findViewById(R.id.btnReset)
+        btnStatus = findViewById(R.id.btnStatus)
+        optionBackgroundAppsHint = findViewById(R.id.optionBackgroundAppsHint)
+        switchGameMode = findViewById(R.id.switchGameMode)
+        switchPreferPerformance = findViewById(R.id.switchPreferPerformance)
+        switchPrioritize = findViewById(R.id.switchPrioritize)
+        switchStopBackground = findViewById(R.id.switchStopBackground)
+        switchDnd = findViewById(R.id.switchDnd)
+        switchDns = findViewById(R.id.switchDns)
+        switchWakeLock = findViewById(R.id.switchWakeLock)
+        switchAnimations = findViewById(R.id.switchAnimations)
+        switchRefresh = findViewById(R.id.switchRefresh)
+        switchWifiScan = findViewById(R.id.switchWifiScan)
+        switchCompile = findViewById(R.id.switchCompile)
+        switchTrimMemory = findViewById(R.id.switchTrimMemory)
+        homeBubbleSize = findViewById(R.id.homeBubbleSize)
+        homeBubbleSizeValue = findViewById(R.id.homeBubbleSizeValue)
+        switchPassThrough = findViewById(R.id.switchPassThrough)
+        deckContainer = findViewById(R.id.deckContainer)
+        consoleCount = findViewById(R.id.consoleCount)
+        btnShareConsole = findViewById(R.id.btnShareConsole)
+        btnClearConsole = findViewById(R.id.btnClearConsole)
+
+        settingsVersion.text = "FPSMAXXING v${packageVersionName()} • Shizuku ADB shell • no root needed"
+    }
+
+    private fun applyInsets() {
         val root = findViewById<View>(R.id.root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(
@@ -159,156 +360,110 @@ class MainActivity : AppCompatActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+    }
 
-        bottomNavigation = findViewById(R.id.bottomNavigation)
-        screenHome = findViewById(R.id.screenHome)
-        screenBooster = findViewById(R.id.screenBooster)
-        screenSettings = findViewById(R.id.screenSettings)
-        screenAbout = findViewById(R.id.screenAbout)
-        homeGameIcon = findViewById(R.id.homeGameIcon)
-        homeGameName = findViewById(R.id.homeGameName)
-        homeGamePackage = findViewById(R.id.homeGamePackage)
-        homeDeviceInfo = findViewById(R.id.homeDeviceInfo)
-        homeGameSpaceStatus = findViewById(R.id.homeGameSpaceStatus)
-        btnHomeBoost = findViewById(R.id.btnHomeBoost)
-        btnHomeChooseGame = findViewById(R.id.btnHomeChooseGame)
-        btnHomeGameSpace = findViewById(R.id.btnHomeGameSpace)
-        btnHomeOpenBooster = findViewById(R.id.btnHomeOpenBooster)
-        presetToggle = findViewById(R.id.presetToggle)
-        btnChooseGame = findViewById(R.id.btnChooseGame)
-        selectedGameIcon = findViewById(R.id.selectedGameIcon)
-        selectedGameName = findViewById(R.id.selectedGameName)
-        selectedGamePackage = findViewById(R.id.selectedGamePackage)
-        fpsDropdown = findViewById(R.id.fpsDropdown)
-        scaleDropdown = findViewById(R.id.scaleDropdown)
-        logView = findViewById(R.id.logView)
-        screenInfoView = findViewById(R.id.screenInfoView)
-        gameGuideView = findViewById(R.id.gameGuideView)
-        actionHintView = findViewById(R.id.actionHintView)
-        performanceSettings = findViewById(R.id.performanceSettings)
-        robloxControls = findViewById(R.id.robloxControls)
-        btnApplyLaunch = findViewById(R.id.btnApplyLaunch)
-        btnApply = findViewById(R.id.btnApply)
-        btnReset = findViewById(R.id.btnReset)
-        btnStatus = findViewById(R.id.btnStatus)
-        switchGameSpace = findViewById(R.id.switchGameSpace)
-        switchAutoBoost = findViewById(R.id.switchAutoBoost)
-        switchPerformancePriority = findViewById(R.id.switchPerformancePriority)
-        settingsGameSpaceStatus = findViewById(R.id.settingsGameSpaceStatus)
-        settingsThermalInfo = findViewById(R.id.settingsThermalInfo)
-        settingsVersion = findViewById(R.id.settingsVersion)
-        btnOverlayPermission = findViewById(R.id.btnOverlayPermission)
-        btnUsagePermission = findViewById(R.id.btnUsagePermission)
-        btnNotificationPermission = findViewById(R.id.btnNotificationPermission)
-        btnBatterySettings = findViewById(R.id.btnBatterySettings)
-
-        updateDisplayRates()
-        gameTargets = findGameTargets()
-        val savedPackage = gameSpacePreferences.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
-        selectedTarget = gameTargets.firstOrNull { it.packageName == savedPackage }
-            ?: chooseDefaultTarget()
-            ?: GameTarget(
-                name = "No installed games found",
-                packageName = "",
-                kind = GameKind.OTHER,
-                icon = null
-            )
-        gameSpacePreferences.edit()
-            .putString(BoostPreferences.KEY_SELECTED_PACKAGE, selectedTarget.packageName)
-            .apply()
-        activeScreen = screenHome
-        updateSelectedGameUi()
-
-        switchGameSpace.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)
-        switchAutoBoost.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)
-        switchPerformancePriority.isChecked = gameSpacePreferences.getBoolean(
-            BoostPreferences.KEY_PERFORMANCE_PRIORITY,
-            true
-        )
-        settingsVersion.text = "Game FPS Booster v${packageVersionName()} • Shizuku ADB shell"
-        updateGameSpaceUi()
-
-        bottomNavigation.setOnItemSelectedListener { item ->
-            val screen = when (item.itemId) {
-                R.id.navHome -> screenHome
-                R.id.navBooster -> screenBooster
-                R.id.navSettings -> screenSettings
-                R.id.navAbout -> screenAbout
-                else -> screenHome
-            }
-            navigateTo(screen)
-            true
-        }
-        bottomNavigation.selectedItemId = R.id.navHome
-
+    private fun bindActions() {
         btnHomeBoost.setOnClickListener { applySelectedGame(launchAfter = true) }
         btnHomeChooseGame.setOnClickListener { showGamePicker() }
-        btnHomeGameSpace.setOnClickListener { bottomNavigation.selectedItemId = R.id.navSettings }
         btnHomeOpenBooster.setOnClickListener { bottomNavigation.selectedItemId = R.id.navBooster }
+        btnHomeHud.setOnClickListener { toggleHud(!switchGameSpace.isChecked) }
+        btnHomeShell.setOnClickListener { requestShizukuOrExplain() }
         btnChooseGame.setOnClickListener { showGamePicker() }
-        fpsDropdown.setOnItemClickListener { _, _, _, _ -> saveSelectedSettings() }
-        scaleDropdown.setOnItemClickListener { _, _, _, _ -> saveSelectedSettings() }
-
-        findViewById<View>(R.id.btnUseScreenHz).setOnClickListener {
-            val fps = fpsChoices.minByOrNull { abs(it - currentRefreshHz) } ?: fpsChoices.last()
-            fpsDropdown.setText("$fps FPS", false)
-            saveSelectedSettings()
-            log("Selected $fps FPS, closest to the display's current ${currentRefreshHz} Hz rate.")
-        }
-        findViewById<View>(R.id.btnDisplaySettings).setOnClickListener { openDisplaySettings() }
+        btnApplyLaunch.setOnClickListener { applySelectedGame(launchAfter = true) }
+        btnApply.setOnClickListener { applySelectedGame(launchAfter = false) }
+        btnReset.setOnClickListener { restoreSelectedGame() }
+        btnStatus.setOnClickListener { showStatus() }
         btnBatterySettings.setOnClickListener { openBatterySettings() }
-
-        switchGameSpace.setOnCheckedChangeListener { _, checked ->
-            if (updatingGameSpaceSwitch) return@setOnCheckedChangeListener
-            if (checked) beginGameSpaceEnable() else disableGameSpace()
-        }
-        switchAutoBoost.setOnCheckedChangeListener { _, checked ->
-            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_AUTO_BOOST, checked).apply()
-            updateGameSpaceUi()
-        }
-        switchPerformancePriority.setOnCheckedChangeListener { _, checked ->
-            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_PERFORMANCE_PRIORITY, checked).apply()
-            updateGameSpaceUi()
-            requestGameSpaceReapply()
+        findViewById<View>(R.id.btnMatchHz).setOnClickListener { matchDisplayHz() }
+        findViewById<View>(R.id.btnCommandLog).setOnClickListener { showCommandLog() }
+        btnShareConsole.setOnClickListener { shareConsole() }
+        btnClearConsole.setOnClickListener {
+            CommandLog.clear()
+            renderCommandLog()
+            log("Console cleared.")
         }
         btnOverlayPermission.setOnClickListener { openOverlayPermissionSettings() }
         btnUsagePermission.setOnClickListener { openUsagePermissionSettings() }
         btnNotificationPermission.setOnClickListener { requestOrOpenNotificationSettings() }
 
-        Shizuku.addRequestPermissionResultListener(permListener)
-        btnApplyLaunch.setOnClickListener { applySelectedGame(launchAfter = true) }
-        btnApply.setOnClickListener { applySelectedGame(launchAfter = false) }
-        btnReset.setOnClickListener { resetSelectedGame() }
-        btnStatus.setOnClickListener { showStatus() }
-
-        if (gameTargets.isEmpty()) {
-            log("No installed games found. Install a game, then reopen Game FPS Booster.")
-        } else {
-            log("Ready • ${selectedTarget.name} selected. Choose a saved FPS request or enable Game Space.")
+        listOf(
+            R.id.fpsChip30 to 60, R.id.fpsChip60 to 90, R.id.fpsChip90 to 120,
+            R.id.fpsChip120 to 144, R.id.fpsChip144 to 165, R.id.fpsChip165 to 180,
+            R.id.fpsChip180 to 240
+        ).forEach { (id, fps) ->
+            findViewById<View>(id).setOnClickListener { selectFps(fps) }
         }
-    }
 
-    override fun onResume() {
-        super.onResume()
-        if (::screenInfoView.isInitialized) {
-            val previousFps = fpsDropdown.text.toString().filter { it.isDigit() }.toIntOrNull()
-            updateDisplayRates()
-            updateFpsChoices(previousFps)
-            updateDeviceInfo()
-            updateGameSpaceUi()
-            if (pendingGameSpaceEnable) {
-                continuePendingGameSpaceSetup()
-            } else if (gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
-                hasOverlayPermission() && hasUsageAccess()
-            ) {
-                startGameSpaceService()
+        fpsSlider.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser) return@addOnChangeListener
+            val fps = BoostPlan.FPS_VALUES.getOrElse(value.roundToInt()) { 60 }
+            fpsSelectionLabel.text = "Target $fps FPS"
+            saveCurrentPlan()
+        }
+
+        scaleToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || syncingUi) return@addOnButtonCheckedListener
+            saveCurrentPlan()
+        }
+
+        switchGameSpace.setOnCheckedChangeListener { _, checked ->
+            if (syncingUi) return@setOnCheckedChangeListener
+            toggleHud(checked)
+        }
+        homeBubbleSize.value = OverlayGeometry.clampScale(
+            gameSpacePreferences.getFloat(BoostPreferences.KEY_OVERLAY_SCALE, BoostPreferences.OVERLAY_SCALE_DEFAULT)
+        )
+        homeBubbleSizeValue.text = "${(homeBubbleSize.value * 100).roundToInt()}%"
+        homeBubbleSize.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser) return@addOnChangeListener
+            homeBubbleSizeValue.text = "${(value * 100).roundToInt()}%"
+            gameSpacePreferences.edit().putFloat(BoostPreferences.KEY_OVERLAY_SCALE, value).apply()
+            // Throttled: dragging the slider changes the value on every pixel, and the service
+            // only needs the last one. An unthrottled startForegroundService per pixel is both
+            // wasteful and slow enough to feel like the slider is stuck.
+            homeBubbleSize.removeCallbacks(hudPreferencePush)
+            homeBubbleSize.postDelayed(hudPreferencePush, 180L)
+        }
+        switchPassThrough.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, false)
+        switchPassThrough.setOnCheckedChangeListener { _, checked ->
+            if (syncingUi) return@setOnCheckedChangeListener
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, checked).apply()
+            notifyServiceSelection()
+            log(
+                if (checked) "Bubble set to tap-through: the game receives every touch."
+                else "Bubble accepts touch again."
+            )
+        }
+        switchHudHome.setOnCheckedChangeListener { _, checked ->
+            if (syncingUi) return@setOnCheckedChangeListener
+            toggleHud(checked)
+        }
+        switchAutoBoost.setOnCheckedChangeListener { _, checked ->
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_AUTO_BOOST, checked).apply()
+        }
+        switchPerformancePriority.setOnCheckedChangeListener { _, checked ->
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_PERFORMANCE_PRIORITY, checked).apply()
+            saveCurrentPlan()
+        }
+        listOf(
+            switchGameMode, switchPreferPerformance, switchPrioritize, switchStopBackground,
+            switchDnd, switchDns, switchWakeLock, switchAnimations, switchRefresh,
+            switchWifiScan, switchCompile, switchTrimMemory
+        ).forEach { toggle ->
+            toggle.setOnCheckedChangeListener { _, _ -> if (!syncingUi) saveCurrentPlan() }
+        }
+        presetToggle.addOnButtonCheckedListener { _, _, isChecked ->
+            if (!isChecked || syncingUi) return@addOnButtonCheckedListener
+            when (presetToggle.checkedButtonId) {
+                R.id.btnPresetBalanced -> prefLabelRoblox = "Balanced"
+                R.id.btnPresetKeep -> prefLabelRoblox = "Keep"
+                else -> prefLabelRoblox = "Low graphics"
             }
+            saveCurrentPlan()
         }
-    }
-
-    override fun onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(permListener)
-        super.onDestroy()
+        fpsSlider.addOnChangeListener { _, _, fromUser ->
+            if (fromUser) log("Saved ${currentPlanFromUi().fps} FPS target for ${selectedTarget.name}.")
+        }
     }
 
     private fun navigateTo(target: View) {
@@ -318,366 +473,676 @@ class MainActivity : AppCompatActivity() {
         target.animate().cancel()
         target.visibility = View.VISIBLE
         target.alpha = 0f
-        target.translationY = dp(10).toFloat()
+        target.translationY = dp(8).toFloat()
         target.animate()
             .alpha(1f)
             .translationY(0f)
-            .setDuration(220L)
+            .setDuration(200L)
             .setInterpolator(AccelerateDecelerateInterpolator())
             .start()
-        if (previous != null) {
-            previous.animate().cancel()
-            previous.animate()
+        previous?.let {
+            it.animate().cancel()
+            it.animate()
                 .alpha(0f)
-                .translationY(-dp(6).toFloat())
-                .setDuration(150L)
+                .setDuration(120L)
                 .withEndAction {
-                    previous.visibility = View.GONE
-                    previous.alpha = 1f
-                    previous.translationY = 0f
+                    it.visibility = View.GONE
+                    it.alpha = 1f
                 }
                 .start()
         }
+        updateDeviceInfo()
+        updateShellUi()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    // ── Home telemetry ───────────────────────────────────────────────────────────
 
-    private fun openDisplaySettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-        } catch (_: Exception) {
-            log("Open phone Settings > Display to choose an available refresh rate.")
+    private val homeTelemetry = object : Runnable {
+        override fun run() {
+            refreshHomeStats()
+            mainHandler.postDelayed(this, 2_000L)
         }
     }
 
-    private fun openBatterySettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-        } catch (_: Exception) {
-            try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (_: Exception) {
-                log("Open Android Settings > Battery to manage Battery Saver.")
+    private fun startHomeTelemetry() {
+        mainHandler.removeCallbacks(homeTelemetry)
+        mainHandler.post(homeTelemetry)
+    }
+
+    private fun refreshHomeStats() {
+        Thread {
+            val snapshot = DeviceMetrics.snapshot(this, DeviceMetrics.panelHz(this))
+            val liveFps = if (gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
+                SessionSupervisor.activePackage == selectedTarget.packageName
+            ) {
+                SurfaceFlingerFpsMonitor.read(selectedTarget.packageName)?.fps
+            } else null
+            mainHandler.post {
+                if (isFinishing) return@post
+                statCpu.text = snapshot.cpuPercent?.let { "$it%" } ?: "—"
+                statBattery.text = snapshot.batteryPercent?.let { "$it%" } ?: "—"
+                statThermal.text = snapshot.thermalLabel
+                statDisplay.text = "${snapshot.panelHz}Hz"
+                homeLiveFps.text = liveFps?.toString() ?: "—"
+                homeLiveHint.text = when {
+                    liveFps != null -> "measured by SurfaceFlinger"
+                    SessionSupervisor.activePackage == selectedTarget.packageName ->
+                        "waiting for fresh frame data"
+                    else -> "idle · start a boost session"
+                }
+                tintThermal(snapshot.thermalStatus)
             }
-        }
+        }.apply { isDaemon = true }.start()
     }
 
-    private fun hasOverlayPermission(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-
-    private fun hasUsageAccess(): Boolean = try {
-        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
-        appOps.checkOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS,
-            Process.myUid(),
-            packageName
-        ) == AppOpsManager.MODE_ALLOWED
-    } catch (_: Throwable) {
-        false
+    private fun tintThermal(status: Int) {
+        val color = when (status) {
+            0 -> ContextCompat.getColor(this, R.color.hud_good)
+            1 -> ContextCompat.getColor(this, R.color.hud_warm)
+            2 -> ContextCompat.getColor(this, R.color.hud_hot)
+            else -> ContextCompat.getColor(this, R.color.hud_critical)
+        }
+        statThermal.setTextColor(color)
     }
 
-    private fun hasNotificationPermission(): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+    // ── Shell state ──────────────────────────────────────────────────────────────
 
-    private fun beginGameSpaceEnable() {
-        if (selectedTarget.packageName.isBlank() || !isPackageInstalled(selectedTarget.packageName)) {
-            setGameSpaceSwitch(false)
-            settingsGameSpaceStatus.text = "Choose an installed game before enabling Game Space."
-            return
+    private fun updateShellUi() {
+        if (!::homeShellStatus.isInitialized) return
+        val ready = PrivilegedShell.shizukuReady()
+        val binderAlive = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        val root = PrivilegedShell.rootReady()
+        homeShellBadge.text = when {
+            ready -> "Shell: ready"
+            binderAlive -> "Shell: grant access"
+            root -> "Shell: root"
+            else -> "Shell: off"
         }
-        pendingGameSpaceEnable = true
-        setGameSpaceSwitch(false)
-        when {
-            !hasOverlayPermission() -> {
-                settingsGameSpaceStatus.text = "Allow display-over-apps access, then return here."
-                openOverlayPermissionSettings()
-            }
-            !hasUsageAccess() -> {
-                settingsGameSpaceStatus.text = "Allow Usage Access so Game Space can identify foreground games."
-                openUsagePermissionSettings()
-            }
-            else -> requestNotificationOrActivate()
-        }
-        updateGameSpaceUi()
-    }
-
-    private fun continuePendingGameSpaceSetup() {
-        if (!pendingGameSpaceEnable) return
-        when {
-            !hasOverlayPermission() -> settingsGameSpaceStatus.text =
-                "Setup is waiting for display-over-apps permission. Use the button below to grant it."
-            !hasUsageAccess() -> settingsGameSpaceStatus.text =
-                "Setup is waiting for Usage Access. Grant it below so game detection can work."
-            else -> requestNotificationOrActivate()
-        }
-        updateGameSpaceUi()
-    }
-
-    private fun requestNotificationOrActivate() {
-        if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
-            if (notificationRequestInFlight) return
-            notificationRequestInFlight = true
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            activateGameSpace()
-        }
-    }
-
-    private fun activateGameSpace() {
-        if (selectedTarget.packageName.isBlank() || !isPackageInstalled(selectedTarget.packageName)) {
-            pendingGameSpaceEnable = false
-            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
-            setGameSpaceSwitch(false)
-            settingsGameSpaceStatus.text = "Choose an installed game before enabling Game Space."
-            updateGameSpaceUi()
-            return
-        }
-        if (!hasOverlayPermission() || !hasUsageAccess()) {
-            continuePendingGameSpaceSetup()
-            return
-        }
-        pendingGameSpaceEnable = false
-        gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, true).apply()
-        setGameSpaceSwitch(true)
-        try {
-            ContextCompat.startForegroundService(this, Intent(this, GameSpaceService::class.java))
-            settingsGameSpaceStatus.text = "On • watching only ${selectedTarget.name}. A persistent notification keeps Android's foreground service visible."
-        } catch (error: Throwable) {
-            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
-            setGameSpaceSwitch(false)
-            settingsGameSpaceStatus.text = "Could not start Game Space: ${error.message ?: error.javaClass.simpleName}"
-        }
-        updateGameSpaceUi()
-    }
-
-    private fun disableGameSpace() {
-        pendingGameSpaceEnable = false
-        gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
-        stopService(Intent(this, GameSpaceService::class.java))
-        updateGameSpaceUi()
-    }
-
-    private fun startGameSpaceService(action: String? = null) {
-        if (!hasOverlayPermission() || !hasUsageAccess()) return
-        val intent = Intent(this, GameSpaceService::class.java).apply {
-            if (action != null) this.action = action
-        }
-        try {
-            ContextCompat.startForegroundService(this, intent)
-        } catch (error: Throwable) {
-            settingsGameSpaceStatus.text = "Could not start Game Space: ${error.message ?: error.javaClass.simpleName}"
-        }
-    }
-
-    private fun requestGameSpaceReapply() {
-        if (!gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)) return
-        startGameSpaceService(GameSpaceService.ACTION_REAPPLY)
-    }
-
-    private fun requestGameSpaceSelectionSync() {
-        if (!gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)) return
-        startGameSpaceService(GameSpaceService.ACTION_SYNC_SELECTION)
-    }
-
-    private fun setGameSpaceSwitch(checked: Boolean) {
-        updatingGameSpaceSwitch = true
-        switchGameSpace.isChecked = checked
-        updatingGameSpaceSwitch = false
-    }
-
-    private fun updateGameSpaceUi() {
-        if (!::settingsGameSpaceStatus.isInitialized) return
-        val enabled = gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)
-        val overlayGranted = hasOverlayPermission()
-        val usageGranted = hasUsageAccess()
-        setGameSpaceSwitch(enabled)
-        btnOverlayPermission.text = if (overlayGranted) "Display-over-apps access allowed" else "Allow display over games"
-        btnUsagePermission.text = if (usageGranted) "Game detection access allowed" else "Allow game detection (Usage Access)"
-        btnNotificationPermission.visibility = if (Build.VERSION.SDK_INT >= 33) View.VISIBLE else View.GONE
-        btnNotificationPermission.text = if (hasNotificationPermission()) {
-            "Service notifications allowed"
-        } else {
-            "Enable service notifications"
-        }
-        val selectedLabel = selectedTarget.name.takeIf { selectedTarget.packageName.isNotBlank() } ?: "no game selected"
-        val status = when {
-            pendingGameSpaceEnable && !overlayGranted -> "Setup pending • allow display-over-apps access below."
-            pendingGameSpaceEnable && !usageGranted -> "Setup pending • allow Usage Access below."
-            pendingGameSpaceEnable -> "Setup pending • finish the permission prompt."
-            enabled && overlayGranted && usageGranted -> "On • floating FPS controls monitor only $selectedLabel."
-            enabled -> "Saved as on, but a required permission is currently missing."
-            else -> "Off • enable this to monitor only $selectedLabel and show its floating FPS controls."
-        }
-        settingsGameSpaceStatus.text = status
-        homeGameSpaceStatus.text = if (enabled && overlayGranted && usageGranted) {
-            "Game Space is on • watching $selectedLabel only"
-        } else {
-            "Game Space is off • optional overlay permissions required"
-        }
-        btnHomeGameSpace.text = if (enabled) "Manage Game Space" else "Set up Game Space"
-        switchAutoBoost.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)
-        switchPerformancePriority.isChecked = gameSpacePreferences.getBoolean(
-            BoostPreferences.KEY_PERFORMANCE_PRIORITY,
-            true
+        homeShellDot.setBackgroundResource(
+            if (ready || root) R.drawable.bg_dot_ok
+            else R.drawable.bg_dot_warn
         )
-        settingsVersion.text = "Game FPS Booster v${packageVersionName()} • Shizuku ADB shell"
+        homeShellStatus.text = when {
+            ready -> "Shizuku granted. Boost and FPS reads run as ADB shell."
+            binderAlive -> "Shizuku is running. Tap Grant to allow FPSMAXXING."
+            root -> "Root detected: libsu will be used as a fallback."
+            else -> "Start Shizuku, then tap Grant to unlock boost + FPS."
+        }
+        btnHomeShell.text = when {
+            ready -> "Ready"
+            binderAlive -> "Grant"
+            else -> "Grant"
+        }
+        btnHomeShell.isEnabled = !(ready || root)
+        settingsShellInfo.text = "Shell: " +
+            when {
+                ready -> "Shizuku (ADB shell, uid 2000)"
+                root -> "root (libsu)"
+                binderAlive -> "Shizuku present, permission not granted"
+                else -> "unavailable — start Shizuku"
+            }
     }
 
-    private fun openOverlayPermissionSettings() {
-        pendingGameSpaceEnable = true
+    private fun requestShizukuOrExplain() {
+        if (PrivilegedShell.shizukuReady()) {
+            toastLog("Shizuku is already granted.")
+            return
+        }
+        if (!PrivilegedShell.rootReady()) {
+            log("Shizuku is not running. Open Shizuku, start it (Wireless ADB or root), then return here and tap Grant.")
+        }
         try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
+            Shizuku.requestPermission(11)
+        } catch (t: Throwable) {
+            log("Could not request Shizuku permission: ${t.message ?: "Shizuku not running"}.")
+        }
+    }
+
+    // ── Plan persistence ─────────────────────────────────────────────────────────
+
+    private fun currentPlanFromUi(): BoostPlan {
+        val fps = BoostPlan.FPS_VALUES.getOrElse(fpsSlider.value.roundToInt()) { 60 }
+        val scale = when (scaleToggle.checkedButtonId) {
+            R.id.btnScale90 -> "0.9"
+            R.id.btnScale80 -> "0.8"
+            R.id.btnScale70 -> "0.7"
+            else -> BoostPlan.SCALE_OFF
+        }
+        return BoostPlan(
+            fps = fps,
+            scale = scale,
+            gameMode = switchGameMode.isChecked,
+            preferPerformance = switchPreferPerformance.isChecked,
+            doNotDisturb = switchDnd.isChecked,
+            stopBackgroundApps = switchStopBackground.isChecked,
+            freezeBackgroundApps = false,
+            cloudflareDns = switchDns.isChecked,
+            keepCpuAwake = switchWakeLock.isChecked,
+            prioritizeGame = switchPrioritize.isChecked,
+            disableAnimations = switchAnimations.isChecked,
+            maxRefreshRate = switchRefresh.isChecked,
+            disableWifiScan = switchWifiScan.isChecked,
+            compileGame = switchCompile.isChecked,
+            trimGameMemory = switchTrimMemory.isChecked,
+        )
+    }
+
+    private fun saveCurrentPlan() {
+        if (syncingUi) return
+        val pkg = selectedTarget.packageName
+        if (pkg.isBlank()) return
+        BoostPlanStore.save(gamePreferences, pkg, currentPlanFromUi())
+        gamePreferences.edit()
+            .putString(BoostPreferences.planKey(pkg, "roblox_preset"), prefLabelRoblox)
+            .apply()
+        val compact = BoostPlan.FPS_VALUES.getOrElse(fpsSlider.value.roundToInt()) { 60 }
+        homeTargetFps.text = compact.toString()
+        notifyServiceSelection()
+    }
+
+    private fun loadSelectedPlanIntoUi() {
+        syncingUi = true
+        val plan = BoostPlanStore.load(gamePreferences, selectedTarget.packageName)
+        val index = BoostPlan.FPS_VALUES.indexOf(plan.fps).takeIf { it >= 0 } ?: 1
+        fpsSlider.value = index.coerceIn(0, BoostPlan.FPS_VALUES.size - 1).toFloat()
+        fpsSelectionLabel.text = "Target ${plan.fps} FPS"
+        scaleToggle.check(
+            when (plan.scale) {
+                "0.9" -> R.id.btnScale90
+                "0.8" -> R.id.btnScale80
+                "0.7" -> R.id.btnScale70
+                else -> R.id.btnScale100
+            }
+        )
+        switchGameMode.isChecked = plan.gameMode
+        switchPreferPerformance.isChecked = plan.preferPerformance
+        switchPrioritize.isChecked = plan.prioritizeGame
+        switchStopBackground.isChecked = plan.stopBackgroundApps
+        switchDnd.isChecked = plan.doNotDisturb
+        switchDns.isChecked = plan.cloudflareDns
+        switchWakeLock.isChecked = plan.keepCpuAwake
+        switchAnimations.isChecked = plan.disableAnimations
+        switchRefresh.isChecked = plan.maxRefreshRate
+        switchWifiScan.isChecked = plan.disableWifiScan
+        switchCompile.isChecked = plan.compileGame
+        switchTrimMemory.isChecked = plan.trimGameMemory
+        homeTargetFps.text = plan.fps.toString()
+        optionBackgroundAppsHint.text = BackgroundApps.describe(this, selectedTarget.packageName)
+        prefLabelRoblox = gamePreferences.getString(
+            BoostPreferences.planKey(selectedTarget.packageName, "roblox_preset"),
+            "Low graphics"
+        ) ?: "Low graphics"
+        when (prefLabelRoblox) {
+            "Balanced" -> presetToggle.check(R.id.btnPresetBalanced)
+            "Keep" -> presetToggle.check(R.id.btnPresetKeep)
+            else -> presetToggle.check(R.id.btnPresetMax)
+        }
+        syncingUi = false
+    }
+
+    private fun selectFps(fps: Int) {
+        val index = BoostPlan.FPS_VALUES.indexOf(fps)
+        if (index < 0) return
+        fpsSlider.value = index.toFloat()
+        fpsSelectionLabel.text = "Target $fps FPS"
+        saveCurrentPlan()
+    }
+
+    private fun matchDisplayHz() {
+        val nearest = BoostPlan.FPS_VALUES.minByOrNull { abs(it - currentRefreshHz) } ?: 60
+        selectFps(nearest)
+        log("Set $nearest FPS, the closest choice to your ${currentRefreshHz} Hz display.")
+    }
+
+    // ── Apply / restore ──────────────────────────────────────────────────────────
+
+    private fun applySelectedGame(launchAfter: Boolean) {
+        val target = selectedTarget
+        if (target.packageName.isBlank() || !isPackageInstalled(target.packageName)) {
+            log("Choose an installed game first.")
+            return
+        }
+        saveCurrentPlan()
+        val plan = BoostPlanStore.load(gamePreferences, target.packageName)
+        if (!PrivilegedShell.shizukuReady() && !PrivilegedShell.rootReady()) {
+            val binderAlive = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+            if (binderAlive) {
+                // The permission prompt is the actual blocker: ask for it now so the user does
+                // not have to hunt for the Grant button.
+                requestShizukuOrExplain()
+                log("Approve Shizuku's prompt, then tap Boost & Play again.")
+            } else {
+                log("Start Shizuku first (Wireless ADB or root), then tap Boost & Play again.")
+            }
+            return
+        }
+        setBusy(true)
+        clearSteps()
+        log("Boosting ${target.name} • ${plan.fps} FPS • ${SCALE_LABELS[plan.scale] ?: "100%"}")
+
+        Thread {
+            val report = runBoostBlocking(target.packageName, plan)
+            if (target.kind == GameKind.ROBLOX) {
+                writeRobloxPreset(target, plan)
+            }
+            mainHandler.post {
+                setBusy(false)
+                renderSteps(report)
+                val hints = report.steps.filter { it.ok != null }
+                    .joinToString(" · ") { (if (it.ok == true) "OK " else "FAIL ") + it.label }
+                log(
+                    if (report.anySuccess) "Done in ${report.durationMs} ms\n$hints"
+                    else "Android did not accept a boost for this game.\n$hints"
+                )
+                renderCommandLog()
+                updateGameSpaceUi()
+                if (report.anySuccess) {
+                    SessionSupervisor.begin(this, target.packageName, plan.keepCpuAwake, null)
+                    // Bring the floating HUD up with the session so the live FPS is visible the
+                    // moment the game opens, without asking the user to toggle anything twice.
+                    if (!gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
+                        hasOverlayPermission() && hasUsageAccess()
+                    ) {
+                        activateGameSpace()
+                    } else {
+                        startHudService()
+                    }
+                    updateGameSpaceUi()
+                }
+                if (launchAfter) launchTarget(target, plan)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** Runs the plan on this worker thread and returns the finished report. */
+    private fun runBoostBlocking(packageName: String, plan: BoostPlan): BoostController.Report {
+        var report: BoostController.Report? = null
+        BoostController.apply(this, packageName, plan, listener = { step ->
+            mainHandler.post { addStepRow(step) }
+        }) { finished -> report = finished }
+        return report ?: BoostController.Report(packageName, emptyList(), 0L)
+    }
+
+    private fun restoreSelectedGame() {
+        val target = selectedTarget
+        if (target.packageName.isBlank()) {
+            log("Choose an installed game first.")
+            return
+        }
+        setBusy(true)
+        clearSteps()
+        log("Restoring ${target.name}…")
+        Thread {
+            var report: BoostController.Report? = null
+            BoostController.restore(this, target.packageName, done = { report = it })
+            if (target.kind == GameKind.ROBLOX) {
+                PrivilegedShell.executeBlocking("rm -f $FILE_TMP")
+            }
+            SessionSupervisor.end(this, null) {
+                mainHandler.post {
+                    setBusy(false)
+                    renderSteps(report ?: BoostController.Report(target.packageName, emptyList(), 0L))
+                    log("Restored game mode, DND, DNS and frozen apps for ${target.name}.")
+                    renderCommandLog()
+                    updateGameSpaceUi()
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun showStatus() {
+        val target = selectedTarget
+        if (target.packageName.isBlank()) {
+            log("Choose an installed game first.")
+            return
+        }
+        setBusy(true)
+        clearSteps()
+        log("Reading status for ${target.name}…")
+        Thread {
+            val pkg = BoostController.shellQuote(target.packageName)
+            val lines = mutableListOf<Pair<String, String>>()
+            lines += "Transport" to (PrivilegedShell.transport().name.lowercase())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                lines += "Game modes" to PrivilegedShell.executeBlocking("cmd game list-modes $pkg").text
+                lines += "Game configs" to PrivilegedShell.executeBlocking("cmd game list-configs $pkg").text
+            }
+            val layerDump = PrivilegedShell.executeBlocking("dumpsys SurfaceFlinger --list")
+            val layers = SurfaceFlingerFpsMonitor.candidateLayers(layerDump.stdout, target.packageName)
+            lines += "Layers" to (layers.take(3).joinToString("\n").ifBlank { "none matching this package" })
+            lines += "Measured FPS" to (
+                SurfaceFlingerFpsMonitor.read(target.packageName, layers.firstOrNull())?.let {
+                    "${it.fps} (${it.source.name.lowercase()})"
+                } ?: "no fresh data"
+                )
+            mainHandler.post {
+                setBusy(false)
+                lines.forEach { (label, value) -> addStepRow(BoostController.Step(label, value, null)) }
+                log("Status read. Nothing was changed.")
+                renderCommandLog()
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun setBusy(busy: Boolean) {
+        btnApplyLaunch.isEnabled = !busy
+        btnApply.isEnabled = !busy
+        btnReset.isEnabled = !busy
+        btnStatus.isEnabled = !busy
+    }
+
+    private fun writeRobloxPreset(target: GameTarget, plan: BoostPlan) {
+        val preset = selectedPreset()
+        val json = buildRobloxJson(plan.fps, preset)
+        val result = PrivilegedShell.executeBlocking(
+            "mkdir -p /data/local/tmp && printf '%s' '$json' > $FILE_TMP && chmod 644 $FILE_TMP"
+        )
+        CommandLog.shell(
+            "ROBLOX",
+            "ClientAppSettings.json • ${preset.name.lowercase()} preset",
+            "printf '%s' '<flags>' > $FILE_TMP",
+            result,
+            target.packageName,
+            this,
+        )
+        mainHandler.post {
+            addStepRow(
+                BoostController.Step(
+                    "Roblox flags",
+                    if (result.ok) "Wrote ClientAppSettings.json (${preset.name.lowercase()})."
+                    else "Could not write Roblox flags.",
+                    result.ok
                 )
             )
-        } catch (_: Exception) {
-            settingsGameSpaceStatus.text = "Open Android Settings > Apps > Special app access > Display over other apps."
         }
     }
 
-    private fun openUsagePermissionSettings() {
-        pendingGameSpaceEnable = true
-        try {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-        } catch (_: Exception) {
-            settingsGameSpaceStatus.text = "Open Android Settings > Security & privacy > Usage access, then allow Game FPS Booster."
-        }
+    private fun launchTarget(target: GameTarget, plan: BoostPlan) {
+        Thread {
+            // Give the game a clean start so the Game Mode request is picked up.
+            PrivilegedShell.executeBlocking("am force-stop ${BoostController.shellQuote(target.packageName)}")
+            Thread.sleep(400)
+            mainHandler.post {
+                val intent = packageManager.getLaunchIntentForPackage(target.packageName)
+                if (intent != null) {
+                    startActivity(intent)
+                    appendLog("Launched ${target.name}.")
+                } else {
+                    log("${target.name} has no launch activity; open it from the app drawer.")
+                }
+            }
+        }.apply { isDaemon = true }.start()
     }
 
-    private fun requestOrOpenNotificationSettings() {
-        if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
-            if (notificationRequestInFlight) return
-            notificationRequestInFlight = true
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            try {
-                startActivity(
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra("android.provider.extra.APP_PACKAGE", packageName)
+    // ── Command / step UI ────────────────────────────────────────────────────────
+
+    private fun clearSteps() {
+        (stepList as ViewGroup).removeAllViews()
+    }
+
+    private fun addStepRow(step: BoostController.Step) {
+        val container = stepList as ViewGroup
+        val row = LayoutInflater.from(this).inflate(R.layout.row_step, container, false)
+        val dot = row.findViewById<View>(R.id.stepDot)
+        dot.setBackgroundResource(
+            when (step.ok) {
+                true -> R.drawable.bg_dot_ok
+                false -> R.drawable.bg_dot_fail
+                null -> R.drawable.bg_dot_off
+            }
+        )
+        row.findViewById<TextView>(R.id.stepLabel).text = step.label
+        row.findViewById<TextView>(R.id.stepDetail).text = step.detail
+        container.addView(row)
+    }
+
+
+    // ── ADB command deck ─────────────────────────────────────────────────────────
+
+    /**
+     * Builds the tappable command deck from [CommandDeck].
+     *
+     * Each button runs exactly one command through the privileged shell, on a background
+     * thread, and writes the command plus its output to the console. Buttons that need a game
+     * are disabled until one is selected, and root-only buttons stay disabled without root, so
+     * a tap can never do something the device cannot do.
+     */
+    private fun buildCommandDeck() {
+        val container = deckContainer as ViewGroup
+        container.removeAllViews()
+        val shizuku = PrivilegedShell.shizukuReady()
+        val root = PrivilegedShell.rootReady()
+        // bindActions runs before the installed-game list is read, so this can be reached with
+        // no selection yet; an empty package simply disables the game-scoped rows.
+        val pkg = if (::selectedTarget.isInitialized) selectedTarget.packageName else ""
+
+        for (group in CommandDeck.groups()) {
+            val header = TextView(this).apply {
+                text = group.title
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.hud_muted))
+                textSize = 10f
+                letterSpacing = 0.12f
+                setPadding(0, dp(12), 0, dp(6))
+            }
+            container.addView(header)
+
+            for (action in CommandDeck.actionsFor(group)) {
+                val row = LayoutInflater.from(this).inflate(R.layout.row_command_button, container, false)
+                row.findViewById<TextView>(R.id.cmdTitle).text = action.title
+                row.findViewById<TextView>(R.id.cmdDetail).text = action.detail
+                val badge = row.findViewById<TextView>(R.id.cmdBadge)
+                val dot = row.findViewById<View>(R.id.cmdDot)
+
+                val needsGame = action.needsPackage && !CommandDeck.valid(pkg)
+                val rootOnly = action.privilege == CommandDeck.Privilege.ROOT && !root
+                val noShell = !shizuku && !root
+                val enabled = !needsGame && !rootOnly && !noShell
+
+                badge.text = when {
+                    action.privilege == CommandDeck.Privilege.ROOT -> if (root) "ROOT" else "needs root"
+                    needsGame -> "pick game"
+                    noShell -> "needs shell"
+                    else -> "adb"
+                }
+                dot.setBackgroundResource(
+                    if (enabled) R.drawable.bg_dot_ok else R.drawable.bg_dot_off
                 )
-            } catch (_: Exception) {
-                settingsGameSpaceStatus.text = "Notification permission is managed in Android app settings."
+                row.isEnabled = enabled
+                row.alpha = if (enabled) 1f else 0.55f
+                row.setOnClickListener { if (enabled) runDeckAction(action) }
+                container.addView(row)
             }
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun packageVersionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "3.2"
-    } catch (_: Throwable) {
-        "3.2"
+    private fun runDeckAction(action: CommandDeck.Action) {
+        if (!::selectedTarget.isInitialized) return
+        val pkg = selectedTarget.packageName
+        val command = CommandDeck.resolve(action, pkg, panelHz = DeviceMetrics.panelHz(this))
+        if (command == null) {
+            log(
+                if (action.usesPanelHz) "This display reports no rate above 60 Hz, so ${action.title} has nothing to set."
+                else "Pick an installed game first — ${action.title} is game-scoped."
+            )
+            return
+        }
+        log("Running ${action.title}…")
+        addStepRow(BoostController.Step(action.title, command, null))
+        Thread {
+            val preference = if (action.privilege == CommandDeck.Privilege.ROOT) {
+                PrivilegedShell.Transport.ROOT
+            } else {
+                PrivilegedShell.Transport.SHIZUKU
+            }
+            val result = PrivilegedShell.executeBlocking(command, timeoutSec = 25, prefer = preference)
+            CommandLog.shell(
+                tag = action.group.name.take(6),
+                message = action.title,
+                command = command,
+                result = result,
+                packageName = pkg.takeIf { action.needsPackage },
+                context = this,
+            )
+            mainHandler.post {
+                addStepRow(
+                    BoostController.Step(
+                        action.title,
+                        result.text.ifBlank {
+                            if (result.ok) "Done, no output." else result.kind.name.lowercase().replace('_', ' ')
+                        },
+                        result.ok,
+                    )
+                )
+                renderCommandLog()
+                updateShellUi()
+                if (action.id == "reenable_frozen") {
+                    log("Re-enabled any frozen apps. Check the console for details.")
+                }
+            }
+        }.apply { isDaemon = true }.start()
     }
 
-    @Suppress("DEPRECATION")
-    private fun updateDisplayRates() {
+    /** Hands the console to any app, so a bug report can include exactly what ran. */
+    private fun shareConsole() {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "FPSMAXXING console")
+            putExtra(Intent.EXTRA_TEXT, CommandLog.exportText())
+        }
         try {
-            val display = windowManager.defaultDisplay
-            currentRefreshHz = display.refreshRate.roundToInt().coerceAtLeast(30)
-            maxSupportedHz = display.supportedModes
-                .maxOfOrNull { it.refreshRate.roundToInt() }
-                ?.coerceAtLeast(currentRefreshHz)
-                ?: currentRefreshHz
+            startActivity(Intent.createChooser(intent, "Share console"))
         } catch (_: Throwable) {
-            currentRefreshHz = 60
-            maxSupportedHz = 60
+            log("No app available to share the console.")
         }
     }
 
-    private fun updateFpsChoices(preserve: Int? = null) {
-        // Offer targets through 240 FPS even when this display is slower; Android/game support decides what applies.
-        fpsChoices = FPS_VALUES
-        fpsDropdown.setAdapter(
-            ArrayAdapter(
-                this,
-                android.R.layout.simple_dropdown_item_1line,
-                fpsChoices.map { "$it FPS" }
-            )
-        )
-        val saved = selectedTarget.packageName.takeIf { it.isNotBlank() }
-            ?.let { gamePreferences.getInt(fpsPreferenceKey(it), -1) }
-            ?.takeIf { it in fpsChoices }
-        val chosen = preserve?.takeIf { it in fpsChoices }
-            ?: saved
-            ?: fpsChoices.minByOrNull { abs(it - currentRefreshHz) }
-            ?: fpsChoices.last()
-        fpsDropdown.setText("$chosen FPS", false)
+    private fun renderSteps(report: BoostController.Report) {
+        clearSteps()
+        report.steps.forEach { addStepRow(it) }
     }
 
-    private fun updateScaleOptions() {
-        scaleDropdown.setAdapter(
-            ArrayAdapter(
-                this,
-                android.R.layout.simple_dropdown_item_1line,
-                SCALE_OPTIONS.map { it.label }
-            )
-        )
-        val saved = selectedTarget.packageName.takeIf { it.isNotBlank() }
-            ?.let { gamePreferences.getString(scalePreferenceKey(it), "disable") }
-        val chosen = SCALE_OPTIONS.firstOrNull { it.commandValue == saved } ?: SCALE_OPTIONS.first()
-        scaleDropdown.setText(chosen.label, false)
+    /**
+     * Repaints the console from the structured log.
+     *
+     * The log is read from disk on a worker because it is a 250-entry ring, and the panel is
+     * refreshed on a timer so a command finished by the HUD service shows up here too.
+     */
+    private fun renderCommandLog() {
+        val size = CommandLog.read().size
+        logView.text = CommandLog.render(limit = 40)
+        consoleCount.text = "$size ${if (size == 1) "entry" else "entries"}"
     }
+
+    /** Coalesces slider drags into one service notification after the user stops moving. */
+    private val hudPreferencePush = Runnable { notifyServiceSelection() }
+
+    private val consoleRefresh = object : Runnable {
+        override fun run() {
+            if (::logView.isInitialized) {
+                renderCommandLog()
+                updateShellUi()
+            }
+            mainHandler.postDelayed(this, 2_000L)
+        }
+    }
+
+    private fun startConsoleRefresh() {
+        mainHandler.removeCallbacks(consoleRefresh)
+        mainHandler.post(consoleRefresh)
+    }
+
+    private fun stopConsoleRefresh() {
+        mainHandler.removeCallbacks(consoleRefresh)
+    }
+
+    private fun showCommandLog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Command console · ${CommandLog.read().size} entries")
+            .setMessage(CommandLog.exportText())
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Share") { _, _ -> shareConsole() }
+            .setNegativeButton("Clear") { _, _ ->
+                CommandLog.clear()
+                renderCommandLog()
+            }
+            .show()
+    }
+
+    // ── Roblox ───────────────────────────────────────────────────────────────────
+
+    private fun selectedPreset(): Preset = when (presetToggle.checkedButtonId) {
+        R.id.btnPresetBalanced -> Preset.BALANCED
+        R.id.btnPresetKeep -> Preset.KEEP
+        else -> Preset.LOW
+    }
+
+    private fun buildRobloxJson(fps: Int, preset: Preset): String {
+        val sb = StringBuilder("{\"DFIntTaskSchedulerTargetFps\":").append(fps)
+        when (preset) {
+            Preset.KEEP -> Unit
+            Preset.LOW -> {
+                sb.append(",\"DFFlagTextureQualityOverrideEnabled\":true")
+                sb.append(",\"DFIntTextureQualityOverride\":1")
+                sb.append(",\"DFIntDebugFRMQualityLevelOverride\":1")
+                sb.append(",\"FIntDebugForceMSAASamples\":1")
+                sb.append(",\"FIntFRMMaxGrassDistance\":0")
+            }
+            Preset.BALANCED -> {
+                sb.append(",\"DFFlagTextureQualityOverrideEnabled\":true")
+                sb.append(",\"DFIntTextureQualityOverride\":2")
+                sb.append(",\"DFIntDebugFRMQualityLevelOverride\":5")
+                sb.append(",\"FIntDebugForceMSAASamples\":2")
+                sb.append(",\"FIntFRMMaxGrassDistance\":200")
+            }
+        }
+        return sb.append("}").toString()
+    }
+
+    // ── Games ────────────────────────────────────────────────────────────────────
 
     @Suppress("DEPRECATION")
     private fun findGameTargets(): List<GameTarget> {
         val targets = linkedMapOf<String, GameTarget>()
-        val knownGames = listOf(
-            ROBLOX to GameKind.ROBLOX,
-            MOBILE_LEGENDS to GameKind.MOBILE_LEGENDS
-        )
-
-        // Keep known game profiles visible if installed, even if their manifest
-        // does not declare CATEGORY_GAME.
-        for ((pkg, kind) in knownGames) {
-            val appInfo = try {
+        for ((pkg, kind) in listOf(ROBLOX to GameKind.ROBLOX, MOBILE_LEGENDS to GameKind.MOBILE_LEGENDS)) {
+            val info = try {
                 packageManager.getApplicationInfo(pkg, 0)
             } catch (_: Throwable) {
                 null
             } ?: continue
-            if (isSystemApp(appInfo)) continue
+            if (isSystemApp(info)) continue
             targets[pkg] = GameTarget(
-                name = appInfo.loadLabel(packageManager)?.toString()?.trim().orEmpty().ifBlank { pkg },
+                name = info.loadLabel(packageManager)?.toString()?.trim().orEmpty().ifBlank { pkg },
                 packageName = pkg,
                 kind = kind,
-                icon = try { appInfo.loadIcon(packageManager) } catch (_: Throwable) { null }
+                icon = try { info.loadIcon(packageManager) } catch (_: Throwable) { null }
             )
         }
-
-        // Discover installed, user-visible launcher apps whose Android app
-        // category is GAME. Ordinary user apps and all system apps are excluded.
         try {
-            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            for (resolveInfo in packageManager.queryIntentActivities(launcherIntent, 0)) {
-                val appInfo = resolveInfo.activityInfo?.applicationInfo ?: continue
-                val pkg = appInfo.packageName ?: continue
-                if (pkg == packageName || pkg in targets || isSystemApp(appInfo)) continue
-                if (appInfo.category != ApplicationInfo.CATEGORY_GAME) continue
-                val name = appInfo.loadLabel(packageManager)?.toString()?.trim().orEmpty()
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (resolve in packageManager.queryIntentActivities(intent, 0)) {
+                val info = resolve.activityInfo?.applicationInfo ?: continue
+                val pkg = info.packageName ?: continue
+                if (pkg == packageName || pkg in targets || isSystemApp(info)) continue
+                if (info.category != ApplicationInfo.CATEGORY_GAME) continue
+                val name = info.loadLabel(packageManager)?.toString()?.trim().orEmpty()
                 if (name.isEmpty()) continue
                 targets[pkg] = GameTarget(
                     name = name,
                     packageName = pkg,
                     kind = GameKind.OTHER,
-                    icon = try { appInfo.loadIcon(packageManager) } catch (_: Throwable) { null }
+                    icon = try { info.loadIcon(packageManager) } catch (_: Throwable) { null }
                 )
             }
         } catch (_: Throwable) {
-            // The known profiles above still work if package visibility is restricted.
         }
-
         return targets.values.sortedBy { it.name.lowercase() }
     }
 
-    private fun isSystemApp(appInfo: ApplicationInfo): Boolean =
-        appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+    private fun isSystemApp(info: ApplicationInfo): Boolean =
+        info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
 
     @Suppress("DEPRECATION")
-    private fun isPackageInstalled(pkg: String): Boolean = if (pkg.isBlank()) {
-        false
-    } else try {
+    private fun isPackageInstalled(pkg: String): Boolean = if (pkg.isBlank()) false else try {
         packageManager.getPackageInfo(pkg, 0)
         true
     } catch (_: Throwable) {
@@ -691,22 +1156,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun showGamePicker() {
         if (gameTargets.isEmpty()) {
-            log("No installed games were found. Only user-installed game apps are listed.")
+            log("No user-installed games were found.")
             return
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("Choose an installed game")
+            .setTitle("Choose a game")
             .setAdapter(GamePickerAdapter(gameTargets)) { dialog, which ->
                 gameTargets.getOrNull(which)?.let { target ->
-                    val selectionChanged = selectedTarget.packageName != target.packageName
+                    val changed = selectedTarget.packageName != target.packageName
                     selectedTarget = target
                     gameSpacePreferences.edit()
                         .putString(BoostPreferences.KEY_SELECTED_PACKAGE, target.packageName)
                         .apply()
+                    if (changed) {
+                        SessionSupervisor.end(this, null)
+                        notifyServiceSelection()
+                    }
+                    loadSelectedPlanIntoUi()
                     updateSelectedGameUi()
                     updateGameSpaceUi()
-                    if (selectionChanged) requestGameSpaceSelectionSync()
-                    log("Selected ${target.name}\nPackage: ${target.packageName}\nOnly this game receives boost commands.")
+                    validationNotice = null
+                    log("Selected ${target.name}. Only ${target.packageName} receives commands.")
                 }
                 dialog.dismiss()
             }
@@ -715,9 +1185,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private inner class GamePickerAdapter(private val items: List<GameTarget>) : BaseAdapter() {
-        override fun getCount(): Int = items.size
-        override fun getItem(position: Int): GameTarget = items[position]
-        override fun getItemId(position: Int): Long = position.toLong()
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val row = convertView ?: layoutInflater.inflate(R.layout.row_game_picker, parent, false)
@@ -734,433 +1204,288 @@ class MainActivity : AppCompatActivity() {
     private fun updateSelectedGameUi() {
         val hasGame = selectedTarget.packageName.isNotBlank() && isPackageInstalled(selectedTarget.packageName)
         val isRoblox = hasGame && selectedTarget.kind == GameKind.ROBLOX
-
-        val gameIcon = selectedTarget.icon ?: getDrawable(android.R.drawable.sym_def_app_icon)
-        selectedGameIcon.setImageDrawable(gameIcon)
+        val icon = selectedTarget.icon ?: getDrawable(android.R.drawable.sym_def_app_icon)
+        selectedGameIcon.setImageDrawable(icon)
         selectedGameName.text = selectedTarget.name
         selectedGamePackage.text = if (hasGame) selectedTarget.packageName else "Install a game to get started"
-        homeGameIcon.setImageDrawable(gameIcon)
+        homeGameIcon.setImageDrawable(icon)
         homeGameName.text = selectedTarget.name
-        homeGamePackage.text = if (hasGame) selectedTarget.packageName else "Install a game to get started"
+        homeGamePackage.text = if (hasGame) selectedTarget.packageName else "No game selected"
         btnHomeChooseGame.isEnabled = gameTargets.isNotEmpty()
         btnHomeBoost.isEnabled = hasGame
-        btnChooseGame.text = if (gameTargets.isEmpty()) "No games found" else "Choose game"
         btnChooseGame.isEnabled = gameTargets.isNotEmpty()
-
         performanceSettings.visibility = if (hasGame) View.VISIBLE else View.GONE
         robloxControls.visibility = if (isRoblox) View.VISIBLE else View.GONE
         btnApplyLaunch.isEnabled = hasGame
         btnApply.isEnabled = hasGame
         btnReset.isEnabled = hasGame
         btnStatus.isEnabled = hasGame
-        btnReset.text = if (isRoblox) "Reset / Remove" else "Reset game mode"
-        btnApplyLaunch.text = if (isRoblox) "Boost & Launch Roblox" else "Boost & Launch Game"
-        btnApply.text = if (isRoblox) "Apply without restart" else "Apply request only"
-        actionHintView.text =
-            "Requests are best-effort. 240 FPS is a target, not a promise; game, display, hardware, and thermal limits remain in control."
-        gameGuideView.text = if (hasGame) gameGuide(selectedTarget) else {
-            "Install a game such as Roblox or Mobile Legends. The picker excludes system apps and ordinary apps."
-        }
-
-        updateFpsChoices()
-        updateScaleOptions()
-        updateDeviceInfo()
+        btnApplyLaunch.text = if (isRoblox) "BOOST & LAUNCH ROBLOX" else "BOOST & LAUNCH GAME"
+        btnReset.text = if (isRoblox) "Restore" else "Restore"
+        gameGuideView.text = gameGuide(selectedTarget, hasGame)
+        actionHintView.text = validationNotice
+            ?: "Requests are best-effort. The game, display, hardware and thermals keep the final say."
+        optionBackgroundAppsHint.text = BackgroundApps.describe(this, selectedTarget.packageName)
+        val plan = BoostPlanStore.load(gamePreferences, selectedTarget.packageName)
+        homeTargetFps.text = plan.fps.toString()
+        homePanelHz.text = "panel ${DeviceMetrics.panelHz(this)} Hz"
+        if (::deckContainer.isInitialized) buildCommandDeck()
     }
 
-    private fun gameGuide(target: GameTarget): String = when (target.kind) {
-        GameKind.ROBLOX ->
-            "Roblox: set the real frame-rate cap in its menu > Settings > Frame Rate. The FPS / resolution options here use Android Game Mode when supported; local Roblox flags remain best-effort."
-        GameKind.MOBILE_LEGENDS ->
-            "Mobile Legends: also set the highest in-game Frame Rate option. Android Game Mode may apply the selected FPS or resolution scale if this device supports it. Lower in-game graphics if it still stutters."
-        GameKind.OTHER ->
-            "${target.name}: configure its own FPS/Graphics settings too. Android Game Mode may apply the selected FPS or resolution scale if the game and device support it."
+    private fun gameGuide(target: GameTarget, hasGame: Boolean): String = when {
+        !hasGame -> "Install a game such as Roblox or Mobile Legends. System apps are excluded."
+        target.kind == GameKind.ROBLOX ->
+            "Roblox: also set Settings → Frame Rate inside the game. The FPS here is an Android Game Mode request; Roblox keeps its own cap."
+        target.kind == GameKind.MOBILE_LEGENDS ->
+            "Mobile Legends: pick the highest in-game Frame Rate. Android Game Mode only applies where the device supports it."
+        else ->
+            "${target.name}: configure its in-game FPS and graphics too. Android Game Mode support varies by device."
     }
 
     private fun updateDeviceInfo() {
         if (!::screenInfoView.isInitialized) return
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val saver = if (pm?.isPowerSaveMode == true) "ON" else "off"
+        val thermal = thermalSummary(pm)
         val installed = if (isPackageInstalled(selectedTarget.packageName)) "installed" else "not installed"
-        val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
-        val saver = if (powerManager?.isPowerSaveMode == true) "ON" else "off"
-        val thermal = thermalSummary(powerManager)
-        val info =
-            "Display: $currentRefreshHz Hz now / $maxSupportedHz Hz max • Battery saver: $saver • Thermal: $thermal\n" +
-                "${selectedTarget.name}: $installed"
+        val info = "$currentRefreshHz Hz now / $maxSupportedHz Hz max • saver $saver • thermal $thermal • ${selectedTarget.name} $installed"
         screenInfoView.text = info
         homeDeviceInfo.text = info
         settingsThermalInfo.text =
-            "Thermal status: $thermal • Battery Saver: $saver. Android retains full thermal protections; this app never bypasses or disables them."
+            "Thermal: $thermal • Battery saver: $saver. Android's thermal policy is never disabled."
     }
 
-    private fun thermalSummary(powerManager: PowerManager?): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || powerManager == null) return "unknown"
+    private fun thermalSummary(pm: PowerManager?): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || pm == null) return "unknown"
         return try {
-            when (powerManager.currentThermalStatus) {
+            when (pm.currentThermalStatus) {
                 PowerManager.THERMAL_STATUS_NONE -> "normal"
                 PowerManager.THERMAL_STATUS_LIGHT -> "warm"
                 PowerManager.THERMAL_STATUS_MODERATE -> "hot"
-                PowerManager.THERMAL_STATUS_SEVERE,
-                PowerManager.THERMAL_STATUS_CRITICAL,
-                PowerManager.THERMAL_STATUS_EMERGENCY,
-                PowerManager.THERMAL_STATUS_SHUTDOWN -> "very hot"
-                else -> "unknown"
+                else -> "throttling"
             }
         } catch (_: Throwable) {
             "unknown"
         }
     }
 
-    private fun fpsPreferenceKey(pkg: String) = "fps:$pkg"
-    private fun scalePreferenceKey(pkg: String) = "scale:$pkg"
-
-    private fun selectedFps(): Int {
-        val parsed = fpsDropdown.text.toString().filter { it.isDigit() }.toIntOrNull()
-        return parsed?.takeIf { it in fpsChoices } ?: fpsChoices.last()
+    @Suppress("DEPRECATION")
+    private fun updateDisplayRates() {
+        try {
+            val display = windowManager.defaultDisplay
+            currentRefreshHz = display.refreshRate.roundToInt().coerceAtLeast(30)
+            maxSupportedHz = display.supportedModes.maxOfOrNull { it.refreshRate.roundToInt() }
+                ?.coerceAtLeast(currentRefreshHz) ?: currentRefreshHz
+        } catch (_: Throwable) {
+            currentRefreshHz = 60
+            maxSupportedHz = 60
+        }
     }
 
-    private fun selectedDownscale(): String {
-        val label = scaleDropdown.text.toString()
-        return SCALE_OPTIONS.firstOrNull { it.label == label }?.commandValue ?: "disable"
+    @Suppress("DEPRECATION")
+    private fun packageVersionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0"
+    } catch (_: Throwable) {
+        "4.0"
     }
 
-    private fun saveSelectedSettings() {
-        val pkg = selectedTarget.packageName
-        if (pkg.isBlank()) return
-        gamePreferences.edit()
-            .putInt(fpsPreferenceKey(pkg), selectedFps())
-            .putString(scalePreferenceKey(pkg), selectedDownscale())
+    // ── HUD / Game Space ─────────────────────────────────────────────────────────
+
+    private fun hasOverlayPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+
+    private fun hasUsageAccess(): Boolean = ForegroundApp.hasUsageAccess(this)
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun toggleHud(enable: Boolean) {
+        if (!enable) {
+            disableGameSpace()
+            return
+        }
+        if (selectedTarget.packageName.isBlank() || !isPackageInstalled(selectedTarget.packageName)) {
+            setHudSwitches(false)
+            settingsGameSpaceStatus.text = "Choose an installed game before enabling the HUD."
+            return
+        }
+        pendingGameSpaceEnable = true
+        setHudSwitches(false)
+        when {
+            !hasOverlayPermission() -> {
+                settingsGameSpaceStatus.text = "Allow display-over-apps, then return here."
+                openOverlayPermissionSettings()
+            }
+            !hasUsageAccess() -> {
+                settingsGameSpaceStatus.text = "Allow Usage Access so the HUD knows when your game is open."
+                openUsagePermissionSettings()
+            }
+            !hasNotificationPermission() && Build.VERSION.SDK_INT >= 33 -> {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> activateGameSpace()
+        }
+        updateGameSpaceUi()
+    }
+
+    private fun continuePendingGameSpaceSetup() {
+        if (!pendingGameSpaceEnable) return
+        when {
+            !hasOverlayPermission() ->
+                settingsGameSpaceStatus.text = "Waiting for display-over-apps permission."
+            !hasUsageAccess() ->
+                settingsGameSpaceStatus.text = "Waiting for Usage Access so game detection works."
+            else -> activateGameSpace()
+        }
+        updateGameSpaceUi()
+    }
+
+    private fun activateGameSpace() {
+        if (selectedTarget.packageName.isBlank() || !isPackageInstalled(selectedTarget.packageName)) {
+            pendingGameSpaceEnable = false
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
+            setHudSwitches(false)
+            return
+        }
+        if (!hasOverlayPermission() || !hasUsageAccess()) {
+            continuePendingGameSpaceSetup()
+            return
+        }
+        pendingGameSpaceEnable = false
+        gameSpacePreferences.edit()
+            .putBoolean(BoostPreferences.KEY_ENABLED, true)
+            .putBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, true)
             .apply()
-        requestGameSpaceReapply()
+        setHudSwitches(true)
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, GameSpaceService::class.java))
+            settingsGameSpaceStatus.text =
+                "On. The bubble shows ${selectedTarget.name}'s measured FPS; commands stay scoped to it."
+        } catch (t: Throwable) {
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
+            setHudSwitches(false)
+            settingsGameSpaceStatus.text = "Could not start the HUD: ${t.message ?: t.javaClass.simpleName}"
+        }
+        updateGameSpaceUi()
     }
 
-    private fun currentMode(): Mode = Mode.SHIZUKU
-
-    private fun selectedPreset(): Preset = when (presetToggle.checkedButtonId) {
-        R.id.btnPresetBalanced -> Preset.BALANCED
-        R.id.btnPresetKeep -> Preset.KEEP
-        else -> Preset.MAX
+    private fun disableGameSpace() {
+        pendingGameSpaceEnable = false
+        gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
+        stopService(Intent(this, GameSpaceService::class.java))
+        setHudSwitches(false)
+        updateGameSpaceUi()
     }
 
-    private fun ready(mode: Mode): Boolean {
-        if (mode == Mode.ROOT) return true
-        if (!Shizuku.pingBinder()) {
-            log("Shizuku is not running. Start its service, then try again.")
-            return false
-        }
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            Shizuku.requestPermission(1)
-            log("Requesting Shizuku permission. Grant it, then tap the action again.")
-            return false
-        }
-        return true
-    }
-
-    private fun configureAndroidGameMode(
-        target: GameTarget,
-        mode: Mode,
-        fps: Int,
-        downscale: String
-    ): ShResult? = GameModeController.apply(
-        target.packageName,
-        mode,
-        fps,
-        downscale,
-        gameSpacePreferences.getBoolean(BoostPreferences.KEY_PERFORMANCE_PRIORITY, true)
-    )
-
-    private fun resetAndroidGameMode(target: GameTarget, mode: Mode): ShResult? =
-        GameModeController.reset(target.packageName, mode)
-
-    private fun buildRobloxJson(fps: Int, preset: Preset): String {
-        val sb = StringBuilder()
-        sb.append("{\"DFIntTaskSchedulerTargetFps\":").append(fps)
-        when (preset) {
-            Preset.KEEP -> Unit
-            Preset.MAX -> {
-                sb.append(",\"DFFlagTextureQualityOverrideEnabled\":true")
-                sb.append(",\"DFIntTextureQualityOverride\":1")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistance\":100")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistanceL12\":75")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistanceL23\":100")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistanceL34\":150")
-                sb.append(",\"FIntFRMMaxGrassDistance\":0")
-                sb.append(",\"FIntDebugForceMSAASamples\":1")
-                sb.append(",\"DFIntDebugFRMQualityLevelOverride\":1")
-            }
-            Preset.BALANCED -> {
-                sb.append(",\"DFFlagTextureQualityOverrideEnabled\":true")
-                sb.append(",\"DFIntTextureQualityOverride\":2")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistance\":400")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistanceL12\":200")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistanceL23\":350")
-                sb.append(",\"DFIntCSGLevelOfDetailSwitchingDistanceL34\":500")
-                sb.append(",\"FIntFRMMaxGrassDistance\":200")
-                sb.append(",\"FIntDebugForceMSAASamples\":2")
-                sb.append(",\"DFIntDebugFRMQualityLevelOverride\":5")
-            }
-        }
-        return sb.append("}").toString()
-    }
-
-    private fun applySelectedGame(launchAfter: Boolean) {
-        val target = selectedTarget
-        if (target.packageName.isBlank() || !isPackageInstalled(target.packageName)) {
-            log("Choose an installed game first.")
-            return
-        }
-        val fps = selectedFps()
-        val downscale = selectedDownscale()
-        saveSelectedSettings()
-        val mode = currentMode()
-
-        if (target.kind == GameKind.ROBLOX) {
-            applyRoblox(target, mode, fps, downscale, launchAfter)
-        } else {
-            applyOtherGame(target, mode, fps, downscale, launchAfter)
+    private fun startHudService() {
+        if (!hasOverlayPermission() || !hasUsageAccess()) return
+        val intent = Intent(this, GameSpaceService::class.java)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (_: Throwable) {
+            // Non-fatal: the HUD toggle in Settings reports the real state.
         }
     }
 
-    private fun applyRoblox(
-        target: GameTarget,
-        mode: Mode,
-        fps: Int,
-        downscale: String,
-        launchAfter: Boolean
-    ) {
-        val preset = selectedPreset()
-        val json = buildRobloxJson(fps, preset)
-        val totalSteps = if (mode == Mode.ROOT) 4 else 2
-        log("Preparing Roblox • $fps FPS • ${preset.name} via ${mode.name}...\nJSON: $json")
-        Thread {
-            if (!ready(mode)) return@Thread
-            val gameMode = configureAndroidGameMode(target, mode, fps, downscale)
-            if (gameMode == null) {
-                appendLog("\nAndroid Game Mode requires Android 12+; Roblox config will still be attempted.")
-            } else {
-                appendLog(if (gameMode.ok) "\n${gameMode.out}" else "\nGame Mode unavailable; continuing with best-effort Roblox config.\n${gameMode.out}")
-            }
-            var anyBoostApplied = gameMode?.ok == true
-
-            appendLog("\n[1/$totalSteps] Writing $FILE_TMP ...")
-            val shared = Sh.run(
-                mode,
-                "mkdir -p /data/local/tmp && printf '%s' '$json' > $FILE_TMP " +
-                    "&& chmod 644 $FILE_TMP && ls -l $FILE_TMP && cat $FILE_TMP"
-            )
-            appendLog(if (shared.ok) "OK:\n${shared.out}" else "FAILED:\n${shared.out}")
-            anyBoostApplied = anyBoostApplied || shared.ok
-
-            if (mode == Mode.ROOT) {
-                appendLog("\n[2/4] Writing $FILE_PRIVATE ...")
-                val privateWrite = Sh.run(
-                    mode,
-                    "owner=\$(stat -c '%u:%g' /data/data/$ROBLOX) && " +
-                        "mkdir -p $DIR_PRIVATE && printf '%s' '$json' > $FILE_PRIVATE " +
-                        "&& chmod 644 $FILE_PRIVATE && chown \$owner $DIR_PRIVATE $FILE_PRIVATE " +
-                        "&& (restorecon -RF $DIR_PRIVATE 2>/dev/null || true) " +
-                        "&& ls -l $FILE_PRIVATE && cat $FILE_PRIVATE"
-                )
-                appendLog(if (privateWrite.ok) "OK:\n${privateWrite.out}" else "FAILED:\n${privateWrite.out}")
-                anyBoostApplied = anyBoostApplied || privateWrite.ok
-
-                appendLog("\n[3/4] Checking experimental Roblox frame-rate file ...")
-                val find = Sh.run(
-                    mode,
-                    "find /data/data/$ROBLOX -name 'GlobalBasicSettings*.xml' 2>/dev/null"
-                )
-                val files = find.out.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                if (files.isEmpty()) {
-                    appendLog("No GlobalBasicSettings XML found; skipping optional experimental patch.")
-                } else {
-                    for (file in files) {
-                        val safe = shellQuote(file)
-                        val backup = shellQuote("$file.fpschanger.bak")
-                        val patch = Sh.run(
-                            mode,
-                            "owner=\$(stat -c '%u:%g' /data/data/$ROBLOX) || exit 1; " +
-                                "if grep -q '<int name=\"FramerateCap\">[0-9]*</int>' $safe; then " +
-                                "if [ ! -f $backup ]; then cp -p $safe $backup || exit 1; fi; " +
-                                "sed -i 's/<int name=\"FramerateCap\">[0-9]*<\\/int>/" +
-                                "<int name=\"FramerateCap\">$fps<\\/int>/' $safe " +
-                                "&& chown \$owner $safe " +
-                                "&& (restorecon $safe 2>/dev/null || true) " +
-                                "&& echo 'Experimental patch written; original backup saved'; " +
-                                "else echo 'FramerateCap element not found; file unchanged'; fi"
-                        )
-                        appendLog("$file:\n${if (patch.ok) "OK" else "FAILED"}: ${patch.out}")
-                    }
-                }
-            }
-
-            if (!anyBoostApplied) {
-                appendLog("\nNo Android Game Mode or Roblox config change was accepted. The game was not stopped.")
-                return@Thread
-            }
-            if (!launchAfter) {
-                appendLog("\nRequest applied without stopping the game. Roblox may need a manual restart to reload local graphics settings.")
-                return@Thread
-            }
-
-            val stopStep = if (mode == Mode.ROOT) 4 else 2
-            appendLog("\n[$stopStep/$totalSteps] Force-stopping Roblox ...")
-            val stopped = Sh.run(mode, "am force-stop ${shellQuote(ROBLOX)} && echo 'Roblox force-stopped'")
-            appendLog(if (stopped.ok) "OK:\n${stopped.out}" else "FAILED:\n${stopped.out}")
-            if (!stopped.ok) {
-                appendLog("\nClose Roblox manually so it reloads the settings, then reopen it.")
-                return@Thread
-            }
-            appendLog(
-                "\nSet Roblox's in-game Settings > Frame Rate to the highest option shown. " +
-                    "Current Roblox clients may ignore local flags; Android Game Mode is also best-effort."
-            )
-            if (launchAfter) runOnUiThread { launchTarget(target) }
-        }.start()
+    private fun notifyServiceSelection() {
+        if (!gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)) return
+        val intent = Intent(this, GameSpaceService::class.java).apply {
+            action = GameSpaceService.ACTION_SYNC_SELECTION
+        }
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (_: Throwable) {
+        }
     }
 
-    private fun applyOtherGame(
-        target: GameTarget,
-        mode: Mode,
-        fps: Int,
-        downscale: String,
-        launchAfter: Boolean
-    ) {
-        log("Setting ${target.name} • target $fps FPS • resolution $downscale via ${mode.name}...")
-        Thread {
-            if (!ready(mode)) return@Thread
-            val gameMode = configureAndroidGameMode(target, mode, fps, downscale)
+    private fun setHudSwitches(checked: Boolean) {
+        syncingUi = true
+        switchGameSpace.isChecked = checked
+        switchHudHome.isChecked = checked
+        syncingUi = false
+    }
+
+    private fun updateGameSpaceUi() {
+        if (!::settingsGameSpaceStatus.isInitialized) return
+        val enabled = gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)
+        val overlay = hasOverlayPermission()
+        val usage = hasUsageAccess()
+        setHudSwitches(enabled)
+        homeHudDot.setBackgroundResource(
             when {
-                gameMode == null -> appendLog("Android Game Mode needs Android 12+; set FPS in the game's own settings.")
-                gameMode.ok -> appendLog("OK:\n${gameMode.out}")
-                else -> appendLog("Game-specific FPS mode unavailable; use the in-game settings.\n${gameMode.out}")
+                enabled && overlay && usage -> R.drawable.bg_dot_ok
+                enabled -> R.drawable.bg_dot_warn
+                else -> R.drawable.bg_dot_off
             }
-            if (!launchAfter) {
-                appendLog("\nNo game files were changed. This setting only works where Android Game Mode is supported.")
-                return@Thread
-            }
-            appendLog("\nRestarting ${target.name} ...")
-            val stopped = Sh.run(
-                mode,
-                "am force-stop ${shellQuote(target.packageName)} && echo 'Stopped selected game'"
+        )
+        homeGameSpaceStatus.text = when {
+            enabled && overlay && usage -> "On • bubble shows ${selectedTarget.name} FPS"
+            enabled -> "On, but a permission is missing"
+            else -> "Off • floating bubble + live FPS"
+        }
+        btnHomeHud.text = if (enabled) "Hide floating HUD" else "Show floating FPS HUD"
+        settingsGameSpaceStatus.text = when {
+            pendingGameSpaceEnable && !overlay -> "Setup pending: allow display-over-apps."
+            pendingGameSpaceEnable && !usage -> "Setup pending: allow Usage Access."
+            pendingGameSpaceEnable -> "Setup pending: finish the permission prompt."
+            enabled && overlay && usage -> "On. One bubble, one game: ${selectedTarget.name}."
+            enabled -> "Saved as on, but a required permission is missing."
+            else -> "Off. Enabling shows only ${selectedTarget.name}'s FPS."
+        }
+        btnOverlayPermission.text = if (overlay) "Display-over-apps: allowed" else "Allow display over games"
+        btnUsagePermission.text = if (usage) "Game detection: allowed" else "Allow game detection (Usage Access)"
+        btnNotificationPermission.visibility = if (Build.VERSION.SDK_INT >= 33) View.VISIBLE else View.GONE
+        btnNotificationPermission.text =
+            if (hasNotificationPermission()) "HUD notifications: allowed" else "Enable HUD notifications"
+        updateShellUi()
+    }
+
+    private fun openOverlayPermissionSettings() {
+        pendingGameSpaceEnable = true
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+            settingsGameSpaceStatus.text = "Open Settings → Apps → Special access → Display over other apps."
+        }
+    }
+
+    private fun openUsagePermissionSettings() {
+        pendingGameSpaceEnable = true
+        try {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        } catch (_: Exception) {
+            settingsGameSpaceStatus.text = "Open Settings → Special app access → Usage access."
+        }
+    }
+
+    private fun requestOrOpenNotificationSettings() {
+        if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra("android.provider.extra.APP_PACKAGE", packageName)
             )
-            appendLog(if (stopped.ok) "OK:\n${stopped.out}" else "FAILED:\n${stopped.out}")
-            if (!stopped.ok) {
-                appendLog("\nCould not stop ${target.name}. Close it manually, then reopen it.")
-                return@Thread
-            }
-            appendLog("\nIn-game FPS controls and device thermal limits still apply; launching ${target.name}.")
-            runOnUiThread { launchTarget(target) }
-        }.start()
-    }
-
-    private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
-
-    private fun resetSelectedGame() {
-        val target = selectedTarget
-        if (target.packageName.isBlank()) {
-            log("Choose an installed game first.")
-            return
-        }
-        val mode = currentMode()
-        log("Resetting ${target.name} game mode and saved settings...")
-        Thread {
-            if (!ready(mode)) return@Thread
-            val gameMode = resetAndroidGameMode(target, mode)
-            when {
-                gameMode == null -> appendLog("Android Game Mode reset is available on Android 12+.")
-                gameMode.ok -> appendLog("Game Mode reset:\n${gameMode.out}")
-                else -> appendLog("Game Mode reset unavailable for this app/device:\n${gameMode.out}")
-            }
-
-            if (target.kind == GameKind.ROBLOX) {
-                val remove = Sh.run(
-                    mode,
-                    "rm -f $FILE_TMP && am force-stop ${shellQuote(ROBLOX)} && echo 'Roblox shared override removed'"
-                )
-                appendLog(if (remove.ok) "Roblox config:\n${remove.out}" else "Roblox config removal failed:\n${remove.out}")
-                if (mode == Mode.ROOT) {
-                    val privateConfig = Sh.run(mode, "rm -f $FILE_PRIVATE && echo 'Private Roblox config removed'")
-                    appendLog(if (privateConfig.ok) privateConfig.out else "Private config removal failed: ${privateConfig.out}")
-                    restoreRobloxXmlBackups(mode)
-                }
-            }
-
-            gamePreferences.edit()
-                .remove(fpsPreferenceKey(target.packageName))
-                .remove(scalePreferenceKey(target.packageName))
-                .apply()
-            runOnUiThread {
-                updateFpsChoices()
-                updateScaleOptions()
-            }
-            appendLog("\nSaved FPS/downscale choice reset. Thermal safeguards remain controlled by Android.")
-        }.start()
-    }
-
-    private fun restoreRobloxXmlBackups(mode: Mode) {
-        val restore = Sh.run(
-            mode,
-            "owner=\$(stat -c '%u:%g' /data/data/$ROBLOX) || exit 1; " +
-                "find /data/data/$ROBLOX -type f " +
-                "-name 'GlobalBasicSettings*.xml.fpschanger.bak' 2>/dev/null | " +
-                "while IFS= read -r bak; do " +
-                "target=\"\${bak%.fpschanger.bak}\"; " +
-                "if cp -p \"\$bak\" \"\$target\"; then " +
-                "chown \$owner \"\$target\" && " +
-                "(restorecon \"\$target\" 2>/dev/null || true) && " +
-                "rm -f \"\$bak\" && echo \"Restored \$target\"; " +
-                "else echo \"Failed to restore \$target\"; fi; done"
-        )
-        appendLog(
-            if (restore.ok) "XML backup restore:\n${restore.out.ifBlank { "No experimental XML backup to restore." }}"
-            else "XML backup restore failed:\n${restore.out}"
-        )
-    }
-
-    private fun showStatus() {
-        val target = selectedTarget
-        if (target.packageName.isBlank()) {
-            log("Choose an installed game first.")
-            return
-        }
-        val mode = currentMode()
-        updateDeviceInfo()
-        log("Status for ${target.name} via ${mode.name}...")
-        Thread {
-            if (!ready(mode)) return@Thread
-            val command = if (target.kind == GameKind.ROBLOX) {
-                if (mode == Mode.ROOT) {
-                    "id; echo '--- shared Roblox config ---'; ls -l $FILE_TMP 2>&1; cat $FILE_TMP 2>&1; " +
-                        "echo; echo '--- private Roblox config ---'; ls -l $FILE_PRIVATE 2>&1; cat $FILE_PRIVATE 2>&1; " +
-                        "echo; echo '--- experimental FramerateCap ---'; " +
-                        "find /data/data/$ROBLOX -name 'GlobalBasicSettings*.xml' " +
-                        "-exec grep -H 'FramerateCap' {} \\; 2>/dev/null | head -20; " +
-                        "echo '--- XML backups ---'; find /data/data/$ROBLOX " +
-                        "-name 'GlobalBasicSettings*.xml.fpschanger.bak' 2>/dev/null | head -20"
-                } else {
-                    "id; echo '--- shared Roblox config ---'; ls -l $FILE_TMP 2>&1; cat $FILE_TMP 2>&1"
-                }
-            } else {
-                "id; echo '--- selected game package ---'; pm path ${shellQuote(target.packageName)} 2>&1"
-            }
-            val gameModeStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                "; echo '--- Android Game Mode ---'; cmd game list-modes ${shellQuote(target.packageName)} 2>&1; " +
-                    "cmd game list-configs ${shellQuote(target.packageName)} 2>&1"
-            } else {
-                "; echo 'Android Game Mode requires Android 12+'"
-            }
-            val result = Sh.run(mode, command + gameModeStatus)
-            appendLog(if (result.ok) "OK:\n${result.out}" else "FAILED:\n${result.out}")
-        }.start()
-    }
-
-    private fun launchTarget(target: GameTarget) {
-        val intent = packageManager.getLaunchIntentForPackage(target.packageName)
-        if (intent != null) {
-            startActivity(intent)
-            appendLog("Launched ${target.name}.")
-        } else {
-            appendLog("${target.name} has no launch activity. Open it manually from your app drawer.")
+        } catch (_: Exception) {
+            settingsGameSpaceStatus.text = "Notifications are managed in Android app settings."
         }
     }
+
+    private fun openBatterySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // ── Small helpers ────────────────────────────────────────────────────────────
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun log(message: String) {
         runOnUiThread { logView.text = message }
@@ -1171,5 +1496,9 @@ class MainActivity : AppCompatActivity() {
             val previous = logView.text.toString()
             logView.text = if (previous.isBlank() || previous == "Ready.") message else previous + "\n" + message
         }
+    }
+
+    private fun toastLog(message: String) {
+        runOnUiThread { log(message) }
     }
 }
