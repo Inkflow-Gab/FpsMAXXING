@@ -60,6 +60,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         private const val NOTIFICATION_ID = 3412
         private const val FPS_INTERVAL_MS = 1_000L
         private const val TELEMETRY_INTERVAL_MS = 2_000L
+        private const val AUTO_BOOST_RETRY_MS = 60_000L
         private const val REQUEST_OPEN = 10
         private const val REQUEST_STOP = 11
         private const val REQUEST_RESTORE = 12
@@ -122,6 +123,17 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private var boostInFlight = false
     @Volatile
     private var lastForeground: String? = null
+
+    /**
+     * The last package an automatic boost was attempted for, and when.
+     *
+     * The session supervisor ticks every second and a half. If Android refuses a Game Mode
+     * request the session never becomes active, so without this the same failing boost would
+     * be retried forever — a shell command every couple of seconds for as long as the game is
+     * open. Auto-boost runs at most once per launch ([AUTO_BOOST_RETRY_MS] apart).
+     */
+    private var autoBoostPackage: String? = null
+    private var autoBoostAt = 0L
 
     private val fpsTick = object : Runnable {
         override fun run() {
@@ -259,9 +271,13 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         if (packageName == selected) {
             if (!SessionSupervisor.isActive() || SessionSupervisor.activePackage != selected) {
                 // Fresh launch of the selected game: apply the saved plan once.
-                if (prefs.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)) {
+                val now = System.currentTimeMillis()
+                val cooling = autoBoostPackage == selected && now - autoBoostAt < AUTO_BOOST_RETRY_MS
+                if (prefs.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true) && !cooling && !boostInFlight) {
+                    autoBoostPackage = selected
+                    autoBoostAt = now
                     runBoost(selected, automatic = true)
-                } else {
+                } else if (!prefs.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)) {
                     setStatus("Game detected. Tap Boost to apply the saved plan.")
                     restartFpsPoller()
                 }
@@ -271,6 +287,8 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             // measure, so the bubble says so rather than showing the other app's cadence.
             lastFps = null
             lastFpsSource = null
+            autoBoostPackage = null
+            autoBoostAt = 0L
             renderFps()
         }
     }
@@ -282,10 +300,10 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             if (active) {
                 setStatus("Boost active for ${appLabel(packageName.orEmpty())}.")
             } else {
-                lastFps = null
-                lastFpsSource = null
-                renderFps()
+                // The reading stays live: the game is still in front, so the HUD keeps
+                // measuring it even though the boost session is over.
                 setStatus("Session ended. Saved system values were restored.")
+                restartFpsPoller()
             }
             updateNotification(active)
             refreshGameHeader()
