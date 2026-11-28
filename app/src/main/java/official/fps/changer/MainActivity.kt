@@ -127,6 +127,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchDns: MaterialSwitch
     private lateinit var switchWakeLock: MaterialSwitch
 
+    private var prefLabelRoblox: String = "Low graphics"
+    private var validationNotice: String? = null
     private var gameTargets: List<GameTarget> = emptyList()
     private lateinit var selectedTarget: GameTarget
     private var currentRefreshHz = 60
@@ -239,6 +241,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permListener)
+        // The floating HUD outlives this screen; only a user action turns it off.
+        if (gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
+            hasOverlayPermission() && hasUsageAccess()
+        ) {
+            startHudService()
+        }
         super.onDestroy()
     }
 
@@ -385,6 +393,18 @@ class MainActivity : AppCompatActivity() {
             switchDnd, switchDns, switchWakeLock
         ).forEach { toggle ->
             toggle.setOnCheckedChangeListener { _, _ -> if (!syncingUi) saveCurrentPlan() }
+        }
+        presetToggle.addOnButtonCheckedListener { _, _, isChecked ->
+            if (!isChecked || syncingUi) return@addOnButtonCheckedListener
+            when (presetToggle.checkedButtonId) {
+                R.id.btnPresetBalanced -> prefLabelRoblox = "Balanced"
+                R.id.btnPresetKeep -> prefLabelRoblox = "Keep"
+                else -> prefLabelRoblox = "Low graphics"
+            }
+            saveCurrentPlan()
+        }
+        fpsSlider.addOnChangeListener { _, _, fromUser ->
+            if (fromUser) log("Saved ${currentPlanFromUi().fps} FPS target for ${selectedTarget.name}.")
         }
     }
 
@@ -549,6 +569,9 @@ class MainActivity : AppCompatActivity() {
         val pkg = selectedTarget.packageName
         if (pkg.isBlank()) return
         BoostPlanStore.save(gamePreferences, pkg, currentPlanFromUi())
+        gamePreferences.edit()
+            .putString(BoostPreferences.planKey(pkg, "roblox_preset"), prefLabelRoblox)
+            .apply()
         val compact = BoostPlan.FPS_VALUES.getOrElse(fpsSlider.value.roundToInt()) { 60 }
         homeTargetFps.text = compact.toString()
         notifyServiceSelection()
@@ -577,6 +600,15 @@ class MainActivity : AppCompatActivity() {
         switchWakeLock.isChecked = plan.keepCpuAwake
         homeTargetFps.text = plan.fps.toString()
         optionBackgroundAppsHint.text = BackgroundApps.describe(this, selectedTarget.packageName)
+        prefLabelRoblox = gamePreferences.getString(
+            BoostPreferences.planKey(selectedTarget.packageName, "roblox_preset"),
+            "Low graphics"
+        ) ?: "Low graphics"
+        when (prefLabelRoblox) {
+            "Balanced" -> presetToggle.check(R.id.btnPresetBalanced)
+            "Keep" -> presetToggle.check(R.id.btnPresetKeep)
+            else -> presetToggle.check(R.id.btnPresetMax)
+        }
         syncingUi = false
     }
 
@@ -910,8 +942,6 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
-
-    private var validationNotice: String? = null
 
     private inner class GamePickerAdapter(private val items: List<GameTarget>) : BaseAdapter() {
         override fun getCount() = items.size

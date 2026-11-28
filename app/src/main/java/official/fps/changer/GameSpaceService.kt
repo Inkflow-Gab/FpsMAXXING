@@ -120,6 +120,8 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private var lastFpsSource: SurfaceFlingerFpsMonitor.Source? = null
     private var panelHzValue = 60
     private var boostInFlight = false
+    @Volatile
+    private var lastForeground: String? = null
 
     private val fpsTick = object : Runnable {
         override fun run() {
@@ -244,6 +246,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     // ── Session callbacks ────────────────────────────────────────────────────────
 
     override fun onForegroundPackage(packageName: String?) {
+        lastForeground = packageName
         val selected = selectedPackage ?: return
         refreshGameHeader()
         if (packageName == selected) {
@@ -544,36 +547,60 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         scheduleFpsTicks()
     }
 
-    /** Reads the selected game's frame rate; never another app's. */
+    /**
+     * Reads the selected game's frame rate; never another app's.
+     *
+     * The bubble shows a number whenever the HUD is on and the selected game is the app in
+     * front, whether or not a boost session has been started yet. The last foreground
+     * package is refreshed here (rather than only by the session supervisor) so the reading
+     * cannot lag behind the user opening the game.
+     */
     private fun pollFps() {
         val pkg = selectedPackage ?: return
-        if (SessionSupervisor.activePackage != pkg) {
+        if (!PrivilegedShell.shizukuReady()) {
             lastFps = null
             lastFpsSource = null
-            mainHandler.post { renderFps() }
-            return
-        }
-        if (!PrivilegedShell.shizukuReady()) {
             mainHandler.post {
-                setStatus("FPS needs Shizuku. Start Shizuku and grant access, then open the app.")
+                setStatus("Live FPS needs Shizuku. Start Shizuku, grant access, then reopen the HUD.")
                 renderFps()
             }
             return
         }
-        val cachedLayer = prefs.getString(BoostPreferences.layerKey(pkg), null)
-        val reading = SurfaceFlingerFpsMonitor.read(pkg, cachedLayer)
-        val clamped = reading?.let {
-            SurfaceFlingerFpsMonitor.clampToPanel(it.fps, panelHzValue)
-        }
-        mainHandler.post {
-            if (pkg != selectedPackage) return@post
-            lastFps = clamped
-            lastFpsSource = reading?.source
-            if (clamped == null) {
-                setStatus("No fresh SurfaceFlinger frame data for this game yet.")
+        // The Shizuku call blocks for up to a few seconds; keep it off the FPS thread too so a
+        // slow dump can never stack up behind its own interval.
+        Thread {
+            val foreground = ForegroundApp.current(this)
+            mainHandler.post { if (foreground != null && foreground != pkg) lastForeground = foreground }
+            val inFront = foreground == null || foreground == pkg ||
+                foreground == packageName || foreground == "com.android.systemui"
+            if (!inFront) {
+                lastFps = null
+                lastFpsSource = null
+                mainHandler.post { renderFps() }
+                return@Thread
             }
-            renderFps()
-        }
+            val cachedLayer = prefs.getString(BoostPreferences.layerKey(pkg), null)
+            val reading = SurfaceFlingerFpsMonitor.read(pkg, cachedLayer)
+            if (reading?.layer != null && reading.layer != cachedLayer) {
+                prefs.edit().putString(BoostPreferences.layerKey(pkg), reading.layer).apply()
+            }
+            val clamped = reading?.let { SurfaceFlingerFpsMonitor.clampToPanel(it.fps, panelHzValue) }
+            mainHandler.post {
+                if (pkg != selectedPackage) return@post
+                lastFps = clamped
+                lastFpsSource = reading?.source
+                if (hudVisible) {
+                    setStatus(
+                        when {
+                            clamped != null && reading != null ->
+                                "${appLabel(pkg)} • measured from ${reading.source.name.lowercase()}"
+                            else -> "Waiting for fresh frame data from ${appLabel(pkg)}."
+                        }
+                    )
+                }
+                renderFps()
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     private fun pollTelemetry() {
@@ -653,6 +680,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             lastFps != null -> View.VISIBLE
             else -> View.INVISIBLE
         }
+        bubbleUnit?.text = "FPS"
         val measured = lastFps
         if (panelFps != null) {
             val color = when {

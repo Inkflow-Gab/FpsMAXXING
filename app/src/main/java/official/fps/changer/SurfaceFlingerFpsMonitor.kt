@@ -31,8 +31,13 @@ object SurfaceFlingerFpsMonitor {
     private val packageNamePattern = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")
 
     /** How the number was measured, shown in the HUD so it is never implied to be exact. */
-    enum class Source { TIMESTATS, LATENCY }
-    data class Reading(val fps: Int, val source: Source)
+    enum class Source { LATENCY, TIMESTATS }
+
+    /**
+     * [layer] is the SurfaceFlinger layer the reading came from, when one was resolved.
+     * Caching it skips the `--list` scan on the next poll.
+     */
+    data class Reading(val fps: Int, val source: Source, val layer: String? = null)
 
     /** FPS only, for callers that do not show the measurement source. */
     fun readFps(packageName: String): Int? = read(packageName)?.fps
@@ -44,9 +49,10 @@ object SurfaceFlingerFpsMonitor {
     fun read(packageName: String, cachedLayer: String? = null): Reading? {
         if (!packageNamePattern.matches(packageName)) return null
 
-        timestatsFps(packageName)?.let { return it }
+        // --latency answers per layer, so it describes the game's own surface instead of the
+        // compositor-wide average. It also needs no stats collector to be switched on.
         latencyFps(packageName, cachedLayer)?.let { return it }
-        return null
+        return timestatsFps(packageName)
     }
 
     // ── Channel 1: timestats ──────────────────────────────────────────────────────
@@ -72,7 +78,21 @@ object SurfaceFlingerFpsMonitor {
         return matching?.takeIf { it.contains("averageFPS") }
     }
 
+    @Volatile
+    private var timestatsEnabled = false
+
     private fun timestatsFps(packageName: String): Reading? {
+        if (!timestatsEnabled) {
+            // SurfaceFlinger only starts accumulating these counters once the collector is
+            // enabled. Nothing about the game changes; it is a display-server counter.
+            val enabled = PrivilegedShell.executeBlocking(
+                "dumpsys SurfaceFlinger --timestats -clear -enable",
+                COMMAND_TIMEOUT_SECONDS
+            )
+            if (!enabled.ok) return null
+            timestatsEnabled = true
+            return null
+        }
         val dump = PrivilegedShell.executeBlocking("dumpsys SurfaceFlinger --timestats -dump", COMMAND_TIMEOUT_SECONDS)
         if (!dump.ok || dump.stdout.isBlank()) return null
         val block = timestatsLayerBlock(dump.stdout, packageName)
@@ -101,7 +121,7 @@ object SurfaceFlingerFpsMonitor {
                 COMMAND_TIMEOUT_SECONDS
             )
             if (!dump.ok) continue
-            parseLatencyDump(dump.stdout)?.let { return Reading(it, Source.LATENCY) }
+            parseLatencyDump(dump.stdout)?.let { return Reading(it, Source.LATENCY, layer) }
         }
         return null
     }
