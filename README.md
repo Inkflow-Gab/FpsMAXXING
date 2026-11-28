@@ -8,11 +8,18 @@ Roblox and **Mobile Legends: Bang Bang** (`com.mobile.legends`).
 ## What the app requests
 
 The Booster screen offers FPS targets through **240 FPS**, plus Android Game
-Mode resolution scaling. Targets are saved separately for each game. On Android
-12+, Game FPS Booster tries Android's per-game custom Game Mode configuration;
-if **Prefer performance over battery** is enabled, it first tries to pair the
-FPS/resolution request with Android Game Mode Performance, then falls back to
-custom Game Mode if needed.
+Mode resolution scaling. Targets are saved separately for each game. Shizuku
+runs Android shell commands at ADB-shell privilege; on Android 12+, the app
+sends `cmd game` requests with the **selected package name only**. If **Prefer
+performance over battery** is enabled, it first tries Android Game Mode
+Performance, then falls back to a per-game custom mode. No command loops over
+or applies settings to every installed game. The app does not write global CPU,
+GPU, thermal, or kernel tuning nodes.
+
+The live overlay uses read-only `dumpsys SurfaceFlinger --list` and
+`--latency` queries, then filters the layer names to the selected package. If
+Android does not expose fresh frame timestamps, the readout stays `—` instead
+of substituting the display refresh rate or requested target.
 
 These are requests—not FPS unlocks or guarantees. Android, the game, display
 refresh rate, hardware, and thermal conditions remain authoritative. A 240 FPS
@@ -27,10 +34,13 @@ phone cool if it throttles.
 
 ## Game Space
 
-Game Space can show a movable floating bubble over an installed game, auto-apply
-the saved request once when a game opens, and provide a manual **Request FPS**
-button. It never force-stops a game from the overlay. The monitor is opt-in and
-uses Android's local Usage Access events to identify which game is in front.
+Game Space watches **only the game currently selected in Booster**. It can
+show a draggable floating FPS bubble, auto-apply that game's saved request once
+when it opens, and provide a manual apply button. The bubble displays a live
+SurfaceFlinger frame-rate estimate when Android exposes fresh timestamps; it
+shows `—` rather than inventing a value when it cannot read them. The monitor
+is opt-in and uses Android's local Usage Access events. It never force-stops a
+game from the overlay.
 
 To enable it, open **Settings → Game Space floating controls** and grant:
 
@@ -39,6 +49,8 @@ To enable it, open **Settings → Game Space floating controls** and grant:
 3. **Notifications** — recommended so Android can show the persistent
    foreground-service notice. Game Space can still run if notification access
    is declined, subject to Android's system behavior.
+4. **Shizuku** — start it and grant Game FPS Booster permission for boost
+   commands and the read-only SurfaceFlinger FPS query.
 
 A foreground notification stays visible while monitoring. Disable Game Space
 from Settings to stop monitoring and remove the overlay. Detection and settings

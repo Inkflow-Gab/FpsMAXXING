@@ -8,7 +8,7 @@ object BoostPreferences {
     const val KEY_ENABLED = "enabled"
     const val KEY_AUTO_BOOST = "auto_boost"
     const val KEY_PERFORMANCE_PRIORITY = "performance_priority"
-    const val KEY_GAME_PACKAGES = "game_packages"
+    const val KEY_SELECTED_PACKAGE = "selected_game_package"
 
     fun fpsKey(packageName: String) = "fps:$packageName"
     fun scaleKey(packageName: String) = "scale:$packageName"

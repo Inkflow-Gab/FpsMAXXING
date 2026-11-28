@@ -282,7 +282,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="SHIZUKU • ROOTLESS"
+                            android:text="SHIZUKU • ADB SHELL"
                             android:textAppearance="?attr/textAppearanceTitleMedium"
                             android:textColor="?attr/colorPrimary" />
 
@@ -290,7 +290,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="Start Shizuku and grant permission before applying requests. This app’s normal workflow does not need root."
+                            android:text="Shizuku runs Android shell commands for the selected game only. Start Shizuku and grant permission; root is not needed."
                             android:textAppearance="?attr/textAppearanceBodySmall"
                             android:textColor="?attr/colorOnSurfaceVariant" />
                     </LinearLayout>
@@ -678,7 +678,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="3dp"
-                                    android:text="Show a movable bubble while an installed game is open."
+                                    android:text="Show live FPS and controls only for your selected game."
                                     android:textAppearance="?attr/textAppearanceBodySmall"
                                     android:textColor="?attr/colorOnSurfaceVariant" />
                             </LinearLayout>
@@ -796,14 +796,14 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Auto-apply for detected games"
+                                    android:text="Auto-apply for selected game"
                                     android:textAppearance="?attr/textAppearanceTitleSmall" />
 
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="3dp"
-                                    android:text="When Game Space is enabled, apply the saved per-game request once as a game opens."
+                                    android:text="When the selected game opens, apply its saved request once. Other games are ignored."
                                     android:textAppearance="?attr/textAppearanceBodySmall"
                                     android:textColor="?attr/colorOnSurfaceVariant" />
                             </LinearLayout>
@@ -932,7 +932,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="• Save a target FPS request up to 240 and a resolution-scale request for each game.\n• Ask Android Game Mode for a custom FPS profile or Performance mode when available.\n• Use Shizuku without root. Game Space uses Usage Access and a user-approved floating overlay.\n• Keep Roblox-specific graphics presets as best-effort local configuration."
+                            android:text="• Save FPS and resolution requests for each game, up to a 240 FPS target.\n• Send Android Game Mode commands only to the selected game through Shizuku's ADB shell.\n• Show a live SurfaceFlinger FPS estimate in the floating Game Space bubble when Android exposes its frame data.\n• Keep Roblox-specific graphics presets as best-effort local configuration."
                             android:textAppearance="?attr/textAppearanceBodyMedium"
                             android:textColor="?attr/colorOnSurfaceVariant" />
                     </LinearLayout>
@@ -992,7 +992,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="Game Space reads Android Usage Access locally only to identify which installed game is in front. The overlay is shown only for games in the picker. No usage history is uploaded."
+                            android:text="Game Space uses Usage Access locally to watch only the selected package. Its FPS readout is a read-only SurfaceFlinger estimate for that game; no usage history is uploaded."
                             android:textAppearance="?attr/textAppearanceBodyMedium"
                             android:textColor="?attr/colorOnSurfaceVariant" />
                     </LinearLayout>

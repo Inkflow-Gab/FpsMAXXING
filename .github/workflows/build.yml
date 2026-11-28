@@ -32,7 +32,7 @@ jobs:
 
       - name: Build APK
         shell: bash
-        run: gradle assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+        run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
 
       - name: Report Gradle failure details
         if: failure()

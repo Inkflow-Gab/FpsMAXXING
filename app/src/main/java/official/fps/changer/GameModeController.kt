@@ -2,8 +2,10 @@ package official.fps.changer
 
 import android.os.Build
 
-/** Requests per-game Android Game Mode interventions through the selected shell backend. */
+/** Sends per-package Android Game Mode requests through Shizuku's ADB-level shell. */
 object GameModeController {
+    private val packageNamePattern = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")
+
     fun apply(
         packageName: String,
         mode: Mode,
@@ -11,6 +13,7 @@ object GameModeController {
         downscale: String,
         preferPerformance: Boolean
     ): ShResult? {
+        if (!isValidPackageName(packageName)) return ShResult(false, "Invalid selected game package.")
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         val pkg = shellQuote(packageName)
         val fpsTarget = fps.coerceIn(30, 240)
@@ -71,6 +74,7 @@ object GameModeController {
     }
 
     fun reset(packageName: String, mode: Mode): ShResult? {
+        if (!isValidPackageName(packageName)) return ShResult(false, "Invalid selected game package.")
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         val pkg = shellQuote(packageName)
         val config = Sh.run(mode, "cmd game reset $pkg")
@@ -80,6 +84,8 @@ object GameModeController {
             "Reset custom override:\n${config.out}\nStandard mode:\n${standard.out}"
         )
     }
+
+    private fun isValidPackageName(value: String): Boolean = packageNamePattern.matches(value)
 
     private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 }

@@ -204,15 +204,18 @@ class MainActivity : AppCompatActivity() {
 
         updateDisplayRates()
         gameTargets = findGameTargets()
+        val savedPackage = gameSpacePreferences.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
+        selectedTarget = gameTargets.firstOrNull { it.packageName == savedPackage }
+            ?: chooseDefaultTarget()
+            ?: GameTarget(
+                name = "No installed games found",
+                packageName = "",
+                kind = GameKind.OTHER,
+                icon = null
+            )
         gameSpacePreferences.edit()
-            .putStringSet(BoostPreferences.KEY_GAME_PACKAGES, gameTargets.map { it.packageName }.toSet())
+            .putString(BoostPreferences.KEY_SELECTED_PACKAGE, selectedTarget.packageName)
             .apply()
-        selectedTarget = chooseDefaultTarget() ?: GameTarget(
-            name = "No installed games found",
-            packageName = "",
-            kind = GameKind.OTHER,
-            icon = null
-        )
         activeScreen = screenHome
         updateSelectedGameUi()
 
@@ -222,7 +225,7 @@ class MainActivity : AppCompatActivity() {
             BoostPreferences.KEY_PERFORMANCE_PRIORITY,
             true
         )
-        settingsVersion.text = "Game FPS Booster v${packageVersionName()} • Shizuku default"
+        settingsVersion.text = "Game FPS Booster v${packageVersionName()} • Shizuku ADB shell"
         updateGameSpaceUi()
 
         bottomNavigation.setOnItemSelectedListener { item ->
@@ -379,6 +382,11 @@ class MainActivity : AppCompatActivity() {
             PackageManager.PERMISSION_GRANTED
 
     private fun beginGameSpaceEnable() {
+        if (selectedTarget.packageName.isBlank() || !isPackageInstalled(selectedTarget.packageName)) {
+            setGameSpaceSwitch(false)
+            settingsGameSpaceStatus.text = "Choose an installed game before enabling Game Space."
+            return
+        }
         pendingGameSpaceEnable = true
         setGameSpaceSwitch(false)
         when {
@@ -418,6 +426,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun activateGameSpace() {
+        if (selectedTarget.packageName.isBlank() || !isPackageInstalled(selectedTarget.packageName)) {
+            pendingGameSpaceEnable = false
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
+            setGameSpaceSwitch(false)
+            settingsGameSpaceStatus.text = "Choose an installed game before enabling Game Space."
+            updateGameSpaceUi()
+            return
+        }
         if (!hasOverlayPermission() || !hasUsageAccess()) {
             continuePendingGameSpaceSetup()
             return
@@ -427,7 +443,7 @@ class MainActivity : AppCompatActivity() {
         setGameSpaceSwitch(true)
         try {
             ContextCompat.startForegroundService(this, Intent(this, GameSpaceService::class.java))
-            settingsGameSpaceStatus.text = "On • monitoring installed games locally. A persistent notification keeps Android's foreground service visible."
+            settingsGameSpaceStatus.text = "On • watching only ${selectedTarget.name}. A persistent notification keeps Android's foreground service visible."
         } catch (error: Throwable) {
             gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
             setGameSpaceSwitch(false)
@@ -460,6 +476,11 @@ class MainActivity : AppCompatActivity() {
         startGameSpaceService(GameSpaceService.ACTION_REAPPLY)
     }
 
+    private fun requestGameSpaceSelectionSync() {
+        if (!gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false)) return
+        startGameSpaceService(GameSpaceService.ACTION_SYNC_SELECTION)
+    }
+
     private fun setGameSpaceSwitch(checked: Boolean) {
         updatingGameSpaceSwitch = true
         switchGameSpace.isChecked = checked
@@ -480,17 +501,18 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Enable service notifications"
         }
+        val selectedLabel = selectedTarget.name.takeIf { selectedTarget.packageName.isNotBlank() } ?: "no game selected"
         val status = when {
             pendingGameSpaceEnable && !overlayGranted -> "Setup pending • allow display-over-apps access below."
             pendingGameSpaceEnable && !usageGranted -> "Setup pending • allow Usage Access below."
             pendingGameSpaceEnable -> "Setup pending • finish the permission prompt."
-            enabled && overlayGranted && usageGranted -> "On • the floating bubble appears over installed games."
+            enabled && overlayGranted && usageGranted -> "On • floating FPS controls monitor only $selectedLabel."
             enabled -> "Saved as on, but a required permission is currently missing."
-            else -> "Off • enable this to monitor games and show the floating controls."
+            else -> "Off • enable this to monitor only $selectedLabel and show its floating FPS controls."
         }
         settingsGameSpaceStatus.text = status
         homeGameSpaceStatus.text = if (enabled && overlayGranted && usageGranted) {
-            "Game Space is on • floating controls ready"
+            "Game Space is on • watching $selectedLabel only"
         } else {
             "Game Space is off • optional overlay permissions required"
         }
@@ -500,7 +522,7 @@ class MainActivity : AppCompatActivity() {
             BoostPreferences.KEY_PERFORMANCE_PRIORITY,
             true
         )
-        settingsVersion.text = "Game FPS Booster v${packageVersionName()} • Shizuku default"
+        settingsVersion.text = "Game FPS Booster v${packageVersionName()} • Shizuku ADB shell"
     }
 
     private fun openOverlayPermissionSettings() {
@@ -676,9 +698,15 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Choose an installed game")
             .setAdapter(GamePickerAdapter(gameTargets)) { dialog, which ->
                 gameTargets.getOrNull(which)?.let { target ->
+                    val selectionChanged = selectedTarget.packageName != target.packageName
                     selectedTarget = target
+                    gameSpacePreferences.edit()
+                        .putString(BoostPreferences.KEY_SELECTED_PACKAGE, target.packageName)
+                        .apply()
                     updateSelectedGameUi()
-                    log("Selected ${target.name}\nPackage: ${target.packageName}")
+                    updateGameSpaceUi()
+                    if (selectionChanged) requestGameSpaceSelectionSync()
+                    log("Selected ${target.name}\nPackage: ${target.packageName}\nOnly this game receives boost commands.")
                 }
                 dialog.dismiss()
             }
