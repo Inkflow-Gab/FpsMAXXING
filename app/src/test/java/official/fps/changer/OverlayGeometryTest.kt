@@ -9,10 +9,14 @@ import kotlin.math.roundToInt
 class OverlayGeometryTest {
 
     @Test
-    fun scaleIsClampedToTheSupportedRange() {
+    fun scaleIsClampedToTheSupportedRangeAndSnappedToTheStep() {
         assertEquals(OverlayGeometry.MIN_SCALE, OverlayGeometry.clampScale(0.1f), 0.001f)
         assertEquals(OverlayGeometry.MAX_SCALE, OverlayGeometry.clampScale(9f), 0.001f)
-        assertEquals(1.25f, OverlayGeometry.clampScale(1.25f), 0.001f)
+        // A value between two steps snaps to the nearer one; the slider would reject it
+        // otherwise.
+        assertEquals(1.3f, OverlayGeometry.clampScale(1.25f), 0.001f)
+        assertEquals(1.2f, OverlayGeometry.clampScale(1.24f), 0.001f)
+        assertEquals(1.4f, OverlayGeometry.clampScale(1.4f), 0.001f)
         assertEquals(OverlayGeometry.DEFAULT_SCALE, OverlayGeometry.clampScale(Float.NaN), 0.001f)
     }
 
