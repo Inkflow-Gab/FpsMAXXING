@@ -3,6 +3,8 @@ package official.fps.changer
 import com.topjohnwu.superuser.Shell
 import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 enum class Mode { ROOT, SHIZUKU }
 
@@ -12,10 +14,11 @@ data class ShResult(val ok: Boolean, val out: String)
  * Runs a shell command as root (libsu) or as the adb shell user (Shizuku).
  * Call off the main thread.
  *
- * The Shizuku path reads stdout/stderr on separate threads and enforces a
- * timeout. The previous version read stdout to EOF, then stderr, then
- * waitFor() on the same thread, which deadlocks when the child fills a
- * pipe buffer before exiting.
+ * ShizukuRemoteProcess does not implement java.lang.Process' timed wait API
+ * consistently. In particular, Process.waitFor(timeout, unit) can call
+ * exitValue() while the remote process is still running, which Shizuku reports
+ * as "process hasn't exited". The Shizuku path drains both streams in parallel
+ * and waits on the supported blocking waitFor() from a helper thread instead.
  */
 object Sh {
 
@@ -57,34 +60,63 @@ object Sh {
 
         val outBuf = StringBuilder()
         val errBuf = StringBuilder()
-        val tOut = Thread {
+        val tOut = Thread({
             try {
                 p.inputStream.bufferedReader().use { outBuf.append(it.readText()) }
             } catch (_: Exception) {
             }
+        }, "fpschanger-shizuku-stdout").apply {
+            isDaemon = true
         }
-        val tErr = Thread {
+        val tErr = Thread({
             try {
                 p.errorStream.bufferedReader().use { errBuf.append(it.readText()) }
             } catch (_: Exception) {
             }
+        }, "fpschanger-shizuku-stderr").apply {
+            isDaemon = true
         }
         tOut.start()
         tErr.start()
 
-        val finished = p.waitFor(timeoutSec, TimeUnit.SECONDS)
-        if (!finished) {
-            p.destroyForcibly()
+        val exitCode = AtomicInteger(0)
+        val waitError = AtomicReference<Throwable?>(null)
+        val waiter = Thread({
+            try {
+                exitCode.set(p.waitFor())
+            } catch (t: Throwable) {
+                waitError.set(t)
+            }
+        }, "fpschanger-shizuku-wait").apply {
+            isDaemon = true
+            start()
+        }
+
+        val timeoutMs = TimeUnit.SECONDS.toMillis(timeoutSec.coerceAtLeast(1))
+        waiter.join(timeoutMs)
+        if (waiter.isAlive) {
+            val destroyError = try {
+                p.destroy()
+                null
+            } catch (t: Throwable) {
+                t
+            }
+            waiter.join(1000)
             tOut.join(1000)
             tErr.join(1000)
-            return ShResult(
-                false,
-                "Timed out after ${timeoutSec}s\nOUT:\n$outBuf\nERR:\n$errBuf"
-            )
+            val detail = buildString {
+                append("Timed out after ${timeoutSec.coerceAtLeast(1)}s")
+                if (destroyError != null) append("; could not stop remote process: ${destroyError.message}")
+                if (outBuf.isNotEmpty()) append("\nOUT:\n$outBuf")
+                if (errBuf.isNotEmpty()) append("\nERR:\n$errBuf")
+            }
+            return ShResult(false, detail)
         }
+
+        waitError.get()?.let { throw it }
         tOut.join(2000)
         tErr.join(2000)
-        val code = p.exitValue()
+        val code = exitCode.get()
         val combined = buildString {
             if (outBuf.isNotEmpty()) append(outBuf)
             if (errBuf.isNotEmpty()) {

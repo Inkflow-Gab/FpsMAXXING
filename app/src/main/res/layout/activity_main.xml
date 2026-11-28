@@ -25,7 +25,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="FpsMAXXING • Roblox FPS boost for Root or Shizuku devices"
+            android:text="FpsMAXXING • Roblox performance tuning with Shizuku (no root required)"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -53,7 +53,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    app:checkedButton="@id/btnModeRoot"
+                    app:checkedButton="@id/btnModeShizuku"
                     app:selectionRequired="true"
                     app:singleSelection="true">
 
@@ -73,6 +73,14 @@
                         android:layout_weight="1"
                         android:text="Shizuku" />
                 </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Shizuku works without root. Start its service and grant FPS Changer permission before applying."
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

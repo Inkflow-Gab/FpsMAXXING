@@ -37,10 +37,12 @@ use of that XML for the cap is undocumented; Roblox may ignore or overwrite
 it. Before its first edit, the app saves a `.fpschanger.bak` copy. **Remove**
 restores that backup. Treat the in-game setting as authoritative.
 
-## Usage
+## Usage (Shizuku; no root required)
 
-1. Install the APK. Start Shizuku first if you use Shizuku mode.
-2. Select **Root** or **Shizuku**.
+1. Install the APK and start the Shizuku service.
+2. Open FPS Changer, leave **Shizuku** selected (it is the default), and grant
+   the app permission when Shizuku asks. Root is not required for the shared
+   config write or Roblox force-stop.
 3. Choose one of the supported FPS options (or **Use my screen's Hz**), then
    select a graphics preset. Tap **Apply & Launch Roblox**.
 4. **Inside Roblox:** top-left icon → **Settings → Frame Rate** → choose the
@@ -48,9 +50,12 @@ restores that backup. Treat the in-game setting as authoritative.
    lower it to reduce rendering load.
 5. In phone **Display settings**, enable 120 Hz / Adaptive if your device
    supports it. Turn off Battery Saver while playing.
-6. **Status** prints the attempted config files, any detected experimental
-   `FramerateCap` value, and saved XML backups. **Remove** deletes the app's
-   config files and restores the original XML backup, if one exists.
+6. **Status** prints the shared config file. Root-only private files and the
+   experimental XML edit are intentionally skipped in Shizuku mode.
+
+If an older APK reports `process hasn't exited`, update to the newest build.
+The earlier Shizuku runner used an unsupported timed-wait call; the new build
+uses Shizuku's supported blocking wait with its own timeout handling.
 
 ## If Roblox still shows ~20–30 FPS
 

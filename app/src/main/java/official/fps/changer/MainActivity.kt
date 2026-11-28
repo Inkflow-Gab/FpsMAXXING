@@ -221,23 +221,25 @@ class MainActivity : AppCompatActivity() {
         val fps = selectedFps()
         val preset = selectedPreset()
         val json = buildJson(fps, preset)
+        val totalSteps = if (mode == Mode.ROOT) 4 else 2
         log("Applying $fps FPS (preset ${preset.name}) via ${mode.name}...\nJSON: $json")
         Thread {
             if (!ready(mode)) return@Thread
 
-            // 1) Shared path — writable via both Root and Shizuku (shell uid).
-            appendLog("\n[1/4] Writing $FILE_TMP ...")
-            val r1 = Sh.run(
+            // Shared path is the Shizuku-supported location; no root is needed.
+            appendLog("\n[1/$totalSteps] Writing $FILE_TMP ...")
+            val shared = Sh.run(
                 mode,
                 "mkdir -p /data/local/tmp && printf '%s' '$json' > $FILE_TMP " +
                     "&& chmod 644 $FILE_TMP && ls -l $FILE_TMP && cat $FILE_TMP"
             )
-            appendLog(if (r1.ok) "OK:\n${r1.out}" else "FAILED:\n${r1.out}")
+            appendLog(if (shared.ok) "OK:\n${shared.out}" else "FAILED:\n${shared.out}")
+            var configWritten = shared.ok
 
-            // 2) Private path — Root only (shell cannot enter /data/data/...).
             if (mode == Mode.ROOT) {
+                // Private path — Root only (shell cannot enter /data/data/...).
                 appendLog("\n[2/4] Writing $FILE_PRIVATE ...")
-                val r2 = Sh.run(
+                val privateWrite = Sh.run(
                     mode,
                     "owner=\$(stat -c '%u:%g' /data/data/com.roblox.client) && " +
                         "mkdir -p $DIR_PRIVATE && printf '%s' '$json' > $FILE_PRIVATE " +
@@ -245,14 +247,11 @@ class MainActivity : AppCompatActivity() {
                         "&& (restorecon -RF $DIR_PRIVATE 2>/dev/null || true) " +
                         "&& ls -l $FILE_PRIVATE && cat $FILE_PRIVATE"
                 )
-                appendLog(if (r2.ok) "OK:\n${r2.out}" else "FAILED:\n${r2.out}")
-            } else {
-                appendLog("\n[2/4] Private path skipped (Shizuku shell cannot write /data/data/...). Use Root for the second copy.")
-            }
+                appendLog(if (privateWrite.ok) "OK:\n${privateWrite.out}" else "FAILED:\n${privateWrite.out}")
+                configWritten = configWritten || privateWrite.ok
 
-            // 3) Experimental Root-only patch. Android's use of this XML is
-            // undocumented; keep a first-write backup so Remove can restore it.
-            if (mode == Mode.ROOT) {
+                // Experimental Root-only patch. Android's use of this XML is
+                // undocumented; keep a first-write backup so Remove can restore it.
                 appendLog("\n[3/4] Checking GlobalBasicSettings frame-rate file (experimental) ...")
                 val find = Sh.run(
                     mode,
@@ -268,7 +267,7 @@ class MainActivity : AppCompatActivity() {
                     for (f in files) {
                         val safe = f.replace("'", "'\\''")
                         val backup = "$safe.fpschanger.bak"
-                        val r3 = Sh.run(
+                        val patch = Sh.run(
                             mode,
                             "owner=\$(stat -c '%u:%g' /data/data/com.roblox.client) || exit 1; " +
                                 "if grep -q '<int name=\"FramerateCap\">[0-9]*</int>' '$safe'; then " +
@@ -280,22 +279,32 @@ class MainActivity : AppCompatActivity() {
                                 "&& echo 'Experimental patch written; original backup saved'; " +
                                 "else echo 'FramerateCap element not found; file left unchanged'; fi"
                         )
-                        appendLog("$f:\n${if (r3.ok) "OK" else "FAILED"}: ${r3.out}")
+                        appendLog("$f:\n${if (patch.ok) "OK" else "FAILED"}: ${patch.out}")
                     }
                 }
-            } else {
-                appendLog("\n[3/4] Experimental XML patch skipped (Root only). Use Roblox Settings > Frame Rate instead.")
             }
 
-            // 4) Force-stop so Roblox re-reads the file on next launch.
-            appendLog("\n[4/4] Force-stopping Roblox ...")
-            val r4 = Sh.run(mode, "am force-stop $ROBLOX; echo force-stopped")
-            appendLog(if (r4.ok) "OK:\n${r4.out}" else "FAILED:\n${r4.out}")
+            if (!configWritten) {
+                appendLog(
+                    "\nNo config file was written. Roblox was not stopped or launched. " +
+                        "Check that Shizuku is running and FPS Changer has permission."
+                )
+                return@Thread
+            }
+
+            val stopStep = if (mode == Mode.ROOT) 4 else 2
+            appendLog("\n[$stopStep/$totalSteps] Force-stopping Roblox ...")
+            val stopped = Sh.run(mode, "am force-stop $ROBLOX && echo 'Roblox force-stopped'")
+            appendLog(if (stopped.ok) "OK:\n${stopped.out}" else "FAILED:\n${stopped.out}")
+            if (!stopped.ok) {
+                appendLog("\nConfig was written, but Roblox could not be force-stopped. Close Roblox manually, then launch it again.")
+                return@Thread
+            }
 
             appendLog(
-                "\nDone. Now launch Roblox and set Frame Rate to max:\n" +
-                    "Roblox icon (top-left) > Settings > Frame Rate > pick your FPS.\n" +
-                    "Also set Graphics to Manual + low, and disable Battery Saver."
+                "\nDone. No root is required in Shizuku mode. In Roblox, open " +
+                    "the top-left icon > Settings > Frame Rate and choose the highest " +
+                    "option shown. Also set Graphics to Manual + low and disable Battery Saver."
             )
             if (launchAfter) {
                 runOnUiThread { launchRoblox() }
