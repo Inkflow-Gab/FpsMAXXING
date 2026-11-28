@@ -64,6 +64,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         private const val REQUEST_OPEN = 10
         private const val REQUEST_STOP = 11
         private const val REQUEST_RESTORE = 12
+        private const val REQUEST_TOGGLE_HUD = 13
     }
 
     private val prefs by lazy {
@@ -192,6 +193,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
                 hudVisible = true
                 prefs.edit().putBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, true).apply()
                 ensureOverlay()
+                scheduleFpsTicks()
                 updateNotification(SessionSupervisor.isActive())
                 return START_STICKY
             }
@@ -594,10 +596,12 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         // The Shizuku call blocks for up to a few seconds; keep it off the FPS thread too so a
         // slow dump can never stack up behind its own interval.
         Thread {
-            val foreground = ForegroundApp.current(this)
-            mainHandler.post { if (foreground != null && foreground != pkg) lastForeground = foreground }
+            // The session supervisor already polls the foreground app every 1.5s; reusing its
+            // answer keeps this thread to one SurfaceFlinger query per tick.
+            val foreground = lastForeground ?: ForegroundApp.current(this)
             val inFront = foreground == null || foreground == pkg ||
-                foreground == packageName || foreground == "com.android.systemui"
+                foreground == packageName || foreground == "com.android.systemui" ||
+                foreground == "com.android.launcher"
             if (!inFront) {
                 lastFps = null
                 lastFpsSource = null
@@ -828,6 +832,14 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             Intent(this, GameSpaceService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val toggleHud = PendingIntent.getService(
+            this,
+            REQUEST_TOGGLE_HUD,
+            Intent(this, GameSpaceService::class.java).setAction(
+                if (hudVisible) ACTION_HIDE_OVERLAY else ACTION_ENABLE_OVERLAY
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val pkg = selectedPackage
         val label = if (pkg != null) appLabel(pkg) else "no game selected"
         val fps = lastFps?.let { "$it FPS" }
@@ -846,6 +858,11 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             .setSilent(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(
+                R.drawable.ic_game_space_24,
+                if (hudVisible) "Hide HUD" else "Show HUD",
+                toggleHud
+            )
             .addAction(R.drawable.ic_restart_24, "Restore", restore)
             .addAction(R.drawable.ic_close_24, "Stop", stop)
             .build()
