@@ -1,6 +1,9 @@
 name: Build APK
 
 on:
+  push:
+    branches:
+      - arena/d06fccd7-fpsmaxxing
   workflow_dispatch:
 
 permissions:
