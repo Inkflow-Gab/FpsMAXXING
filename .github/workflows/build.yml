@@ -69,6 +69,20 @@ jobs:
               print(f"::error file=.github/workflows/build.yml,line=1,title=Gradle output::{escaped}")
           PY
 
+      - name: Report unit test failures
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for path in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              for case in ET.parse(path).iter("testcase"):
+                  for f in list(case):
+                      if f.tag in ("failure", "error"):
+                          msg = " ".join(((f.get("message") or "") + " " + (f.text or "")).split())[:500]
+                          print("::error title=" + str(case.get("name")) + "::" + msg)
+          PY
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
