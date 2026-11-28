@@ -31,7 +31,7 @@
             android:paddingEnd="16dp"
             android:paddingBottom="14dp">
 
-            <!-- Header ------------------------------------------------------- -->
+            <!-- Header = -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -103,7 +103,7 @@
                     app:tint="#8FA79B" />
             </LinearLayout>
 
-            <!-- Hero FPS ----------------------------------------------------- -->
+            <!-- Hero FPS = -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -195,7 +195,7 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Metric grid -------------------------------------------------- -->
+            <!-- Metric grid = -->
             <GridLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -305,7 +305,7 @@
                 android:textColor="#8FA79B"
                 android:textSize="10sp" />
 
-            <!-- Actions ------------------------------------------------------ -->
+            <!-- Actions = -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
