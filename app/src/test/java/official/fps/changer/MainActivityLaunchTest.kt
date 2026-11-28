@@ -42,10 +42,24 @@ class MainActivityLaunchTest {
         val controller = Robolectric.buildService(GameSpaceService::class.java)
         controller.create().startCommand(0, 0)
         val service = controller.get()
-        // These are the two windows the user actually sees; both must inflate and be attached.
-        val bubble = service.windowManagerViewForTest(R.layout.overlay_hud_bubble)
-        val panel = service.windowManagerViewForTest(R.layout.overlay_hud_panel)
-        assert(bubble != null && panel != null)
+        // These are the two windows the user actually sees; both must inflate and have their
+        // ids resolvable, exactly as the real overlay code binds them.
+        val bubble = requireNotNull(service.windowManagerViewForTest(R.layout.overlay_hud_bubble)) {
+            "the FPS bubble layout must inflate outside an Activity"
+        }
+        assert(bubble.findViewById<android.view.View>(R.id.hudBubbleValue) != null)
+        assert(bubble.findViewById<android.view.View>(R.id.hudBtnCollapse) == null)
+
+        val panel = requireNotNull(service.windowManagerViewForTest(R.layout.overlay_hud_panel)) {
+            "the HUD panel layout must inflate outside an Activity"
+        }
+        listOf(
+            R.id.hudFpsValue, R.id.hudTargetFps, R.id.hudCpu, R.id.hudRam, R.id.hudTemp,
+            R.id.hudFrameTime, R.id.hudThermal, R.id.hudNet, R.id.hudStatus, R.id.hudBtnBoost,
+            R.id.hudBtnRestore, R.id.hudBtnCollapse, R.id.hudGameName, R.id.hudGameIcon
+        ).forEach { id ->
+            assert(panel.findViewById<android.view.View>(id) != null) { "panel is missing view $id" }
+        }
         controller.destroy()
         org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false)
     }

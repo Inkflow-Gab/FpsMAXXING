@@ -370,7 +370,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
 
     private fun showBubble() {
         if (bubbleView != null) return
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_hud_bubble, null, false)
+        val view = overlayInflater().inflate(R.layout.overlay_hud_bubble, null, false)
         bubbleValue = view.findViewById(R.id.hudBubbleValue)
         bubbleUnit = view.findViewById(R.id.hudBubbleUnit)
         bubbleBar = view.findViewById(R.id.hudBubbleBar)
@@ -452,7 +452,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
 
     private fun showPanel() {
         if (panelView != null) return
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_hud_panel, null, false)
+        val view = overlayInflater().inflate(R.layout.overlay_hud_panel, null, false)
         panelGameName = view.findViewById(R.id.hudGameName)
         panelGameIcon = view.findViewById(R.id.hudGameIcon)
         panelStatePill = view.findViewById(R.id.hudStatePill)
@@ -768,6 +768,16 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         }
     }
 
+    /**
+     * An inflater bound to the overlay theme.
+     *
+     * A Service has no Activity theme attached, so `LayoutInflater.from(this)` cannot resolve
+     * the Material theme attributes that MaterialCardView and MaterialButton require. Binding
+     * the theme explicitly is what makes the HUD inflatable outside the app's UI.
+     */
+    private fun overlayInflater(): LayoutInflater =
+        LayoutInflater.from(this).cloneInContext(android.view.ContextThemeWrapper(this, R.style.Theme_FpsChanger_Overlay))
+
     private fun screenWidth() = resources.displayMetrics.widthPixels
     private fun screenHeight() = resources.displayMetrics.heightPixels
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
@@ -883,8 +893,11 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
      * a real device; it is a no-op shell of the real inflate path otherwise.
      */
     internal fun windowManagerViewForTest(layoutId: Int): View? = try {
-        LayoutInflater.from(this).inflate(layoutId, null, false)
-    } catch (_: Throwable) {
+        // Same themed inflater the real window uses, so a missing theme attribute fails here
+        // rather than on a user's phone.
+        overlayInflater().inflate(layoutId, null, false)
+    } catch (t: Throwable) {
+        android.util.Log.e("GameSpaceService", "HUD inflate failed for $layoutId", t)
         null
     }
 
