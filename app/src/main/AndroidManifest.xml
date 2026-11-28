@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Lets the app detect whether Roblox is installed (Android 11+). -->
+    <queries>
+        <package android:name="com.roblox.client" />
+    </queries>
+
     <application
-        android:name=".RbxApp"
+        android:name=".FpsApp"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:label="@string/app_name"
-        android:theme="@style/Theme.RbxFps">
+        android:theme="@style/Theme.FpsChanger">
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
