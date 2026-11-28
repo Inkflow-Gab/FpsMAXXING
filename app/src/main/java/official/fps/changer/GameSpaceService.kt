@@ -431,8 +431,8 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
 
         val size = bubbleEdgePx()
         val params = WindowManager.LayoutParams(
-            size,
-            size,
+            bubbleWindowPx(),
+            bubbleWindowPx(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             bubbleFlags(),
             PixelFormat.TRANSLUCENT
@@ -474,6 +474,12 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private fun bubbleEdgePx(): Int =
         OverlayGeometry.bubbleSizePx(overlayScale, resources.displayMetrics.density)
 
+    /** Gutter inside the window so the card's elevation shadow is not clipped. */
+    private fun bubblePadPx(): Int = dp(8)
+
+    /** The window itself is the card plus that gutter on both sides. */
+    private fun bubbleWindowPx(): Int = bubbleEdgePx() + bubblePadPx() * 2
+
     /**
      * Sizes the bubble contents for the current scale.
      *
@@ -481,15 +487,17 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
      * live dot all have to be re-derived; [OverlayGeometry.bubbleType] keeps the number inside
      * the circle at every step between 60% and 180%.
      */
-    private fun applyScaleTo(view: View, sizePx: Int) {
+    private fun applyScaleTo(view: View, edgePx: Int) {
         val density = resources.displayMetrics.density
-        val type = OverlayGeometry.bubbleType(sizePx, density)
+        val type = OverlayGeometry.bubbleType(edgePx, density)
+        val pad = bubblePadPx()
+        view.setPadding(pad, pad, pad, pad)
         val card = view.findViewById<View>(R.id.hudBubble)
         card?.layoutParams = card?.layoutParams?.apply {
-            width = sizePx
-            height = sizePx
+            width = edgePx
+            height = edgePx
         }
-        (card as? MaterialCardView)?.radius = sizePx * 0.33f
+        (card as? MaterialCardView)?.radius = edgePx * 0.33f
         bubbleValue?.textSize = type.valueSp
         bubbleUnit?.textSize = type.unitSp
         bubbleBar?.let { bar ->
@@ -526,12 +534,12 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         }
         if (bubbleView == null) return
         val params = bubbleParams ?: return
-        val size = bubbleEdgePx()
-        params.width = size
-        params.height = size
+        val windowSize = bubbleWindowPx()
+        params.width = windowSize
+        params.height = windowSize
         params.x = clampX(params.x)
         params.y = clampY(params.y)
-        bubbleView?.let { applyScaleTo(it, size) }
+        bubbleView?.let { applyScaleTo(it, bubbleEdgePx()) }
         safeUpdate(bubbleView, params)
         sizeValueLabel?.text = "${(overlayScale * 100).roundToInt()}%"
         if (persist) renderFps()
@@ -970,7 +978,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private fun screenHeight() = resources.displayMetrics.heightPixels
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-    private fun defaultBubbleX() = (screenWidth() - bubbleEdgePx() - dp(12)).coerceAtLeast(dp(12))
+    private fun defaultBubbleX() = (screenWidth() - bubbleWindowPx() - dp(12)).coerceAtLeast(dp(12))
     private fun defaultBubbleY() = dp(140)
 
     /**
@@ -985,7 +993,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private fun clampY(y: Int): Int = overlayBounds().clampY(y)
 
     private fun overlayBounds(): OverlayGeometry.Bounds {
-        val edge = bubbleView?.width?.takeIf { it > 0 } ?: bubbleEdgePx()
+        val edge = bubbleView?.width?.takeIf { it > 0 } ?: bubbleWindowPx()
         return OverlayGeometry.bounds(
             displayWidth = screenWidth(),
             displayHeight = screenHeight(),
