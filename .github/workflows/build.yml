@@ -48,13 +48,23 @@ jobs:
               raise SystemExit(0)
 
           lines = log.read_text(errors="replace").splitlines()
-          excerpt = lines[-40:]
-          for line in excerpt:
-              escaped = (line.replace("%", "%25")
-                             .replace("\r", "%0D")
-                             .replace("\n", "%0A")
-                             .replace(":", "%3A")
-                             .replace(",", "%2C"))
+          markers = [
+              index for index, line in enumerate(lines)
+              if any(token in line for token in ("e: ", " error:", "FAILURE:", "What went wrong:", "Compilation error", "Could not resolve"))
+          ]
+          selected = set()
+          for index in markers:
+              selected.update(range(max(0, index - 2), min(len(lines), index + 4)))
+          if not selected:
+              selected.update(range(max(0, len(lines) - 80), len(lines)))
+          excerpt = [lines[index] for index in sorted(selected)[:80]]
+          for start in range(0, len(excerpt), 8):
+              message = "\n".join(excerpt[start:start + 8])
+              escaped = (message.replace("%", "%25")
+                                .replace("\r", "%0D")
+                                .replace("\n", "%0A")
+                                .replace(":", "%3A")
+                                .replace(",", "%2C"))
               print(f"::error file=.github/workflows/build.yml,line=1,title=Gradle output::{escaped}")
           PY
 
