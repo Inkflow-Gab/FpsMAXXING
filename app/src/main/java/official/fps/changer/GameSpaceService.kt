@@ -238,8 +238,15 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         fpsThread?.quitSafely()
         worker?.removeCallbacksAndMessages(null)
         workerThread?.quitSafely()
+        val wasActive = SessionSupervisor.isActive()
         SessionSupervisor.stop()
         hideOverlayWindows()
+        if (wasActive) {
+            // Turning the HUD off ends the gaming session, so Do Not Disturb, Private DNS and
+            // any frozen app are put back instead of being left behind.
+            SessionSupervisor.end(this, null)
+        }
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else stopForeground(true)
         super.onDestroy()
     }
 

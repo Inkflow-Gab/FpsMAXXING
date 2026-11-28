@@ -105,7 +105,6 @@ object SessionSupervisor {
             .apply()
 
         Thread {
-            val wasRoot = PrivilegedShell.rootReady()
 
             if (!pkg.isNullOrBlank() && BoostController.isValidPackageName(pkg) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PrivilegedShell.executeBlocking("cmd game reset ${BoostController.shellQuote(pkg)}")
@@ -125,10 +124,17 @@ object SessionSupervisor {
                     PrivilegedShell.executeBlocking("settings put global private_dns_specifier ${BoostController.shellQuote(host)}")
                 }
             }
-            if (stoppedApps.isNotEmpty() && wasRoot) {
+            if (stoppedApps.isNotEmpty()) {
                 for (app in stoppedApps) {
                     if (BoostController.isValidPackageName(app)) {
-                        PrivilegedShell.executeBlocking("pm enable --user 0 $app", 10)
+                        // preferRoot escalates only when root is actually cached as available;
+                        // otherwise the Shizuku shell gets the same attempt, so an app can
+                        // never stay frozen just because root disappeared mid-session.
+                        PrivilegedShell.executeBlocking(
+                            "pm enable --user 0 $app",
+                            10,
+                            PrivilegedShell.Transport.ROOT
+                        )
                     }
                 }
             }

@@ -259,12 +259,8 @@ object BoostController {
         val spacePrefs = context.getSharedPreferences(BoostPreferences.GAME_SPACE_STORE, Context.MODE_PRIVATE)
 
         if (!isValidPackageName(packageName)) {
-            record(Step("Verification", "No valid game package is selected.", false))
-            done(Report(packageName, steps, System.currentTimeMillis() - startedAt))
-            return
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            record(Step("Verification", "No valid game package is selected; restoring session-wide changes only.", null))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val quoted = shellQuote(packageName)
             val reset = shell("cmd game reset $quoted")
             val standard = shell("cmd game mode standard $quoted")
@@ -277,8 +273,13 @@ object BoostController {
                 )
             )
         }
-        val standby = shell("am set-standby-bucket ${shellQuote(packageName)} working_set")
-        record(Step("App Standby", standby.text.ifBlank { "Returned to the normal bucket." }, standby.ok))
+        if (isValidPackageName(packageName)) {
+            val standby = shell("am set-standby-bucket ${shellQuote(packageName)} working_set")
+            record(Step("App Standby", standby.text.ifBlank { "Returned to the normal bucket." }, standby.ok))
+        }
+
+        // Everything below is session-wide and must run even if the package changed or was
+        // uninstalled between the boost and this restore.
 
         // Restore DND.
         val savedZen = spacePrefs.getString(BoostPreferences.KEY_SESSION_SAVED_ZEN, null)
@@ -307,16 +308,28 @@ object BoostController {
                 .apply()
         }
 
-        // Unfreeze anything this app froze.
+        // Unfreeze anything this app froze. `pm enable` needs a privileged uid; try root first
+        // and then whatever shell is available, so an app can never be left disabled because
+        // root went away between the boost and the restore.
         val frozen = spacePrefs.getStringSet(BoostPreferences.KEY_SESSION_STOPPED_APPS, emptySet()).orEmpty()
-        if (frozen.isNotEmpty() && PrivilegedShell.rootReady()) {
-            val thawed = frozen.filter { isValidPackageName(it) }
-                .filter { shell("pm enable --user 0 $it", timeout = 10, preferRoot = true).ok }
+        if (frozen.isNotEmpty()) {
+            val thawed = mutableListOf<String>()
+            val failed = mutableListOf<String>()
+            for (app in frozen) {
+                if (!isValidPackageName(app)) continue
+                val result = shell("pm enable --user 0 $app", timeout = 10, preferRoot = true)
+                if (result.ok || result.text.contains("already", ignoreCase = true)) thawed += app
+                else failed += app
+            }
             record(
                 Step(
                     "Unfreeze background apps",
-                    if (thawed.isEmpty()) "Nothing needed re-enabling." else "Re-enabled:\n" + thawed.joinToString("\n"),
-                    true
+                    when {
+                        thawed.isEmpty() && failed.isEmpty() -> "Nothing needed re-enabling."
+                        failed.isEmpty() -> "Re-enabled:\n" + thawed.joinToString("\n")
+                        else -> "Re-enabled ${thawed.size}. Still disabled:\n" + failed.joinToString("\n")
+                    },
+                    failed.isEmpty()
                 )
             )
         }
@@ -339,6 +352,13 @@ object BoostController {
         return PrivilegedShell.executeBlocking(command, timeout, transport)
     }
 
+    /**
+     * Records the pre-boost value once per session.
+     *
+     * A value already saved by an earlier boost that has not been restored yet is the true
+     * pre-session state (the user's own setting), so it is kept instead of being overwritten
+     * with the value this app just applied.
+     */
     private fun saveOnce(prefs: android.content.SharedPreferences, key: String, value: String) {
         if (prefs.contains(key)) return
         prefs.edit().putString(key, value.trim()).apply()

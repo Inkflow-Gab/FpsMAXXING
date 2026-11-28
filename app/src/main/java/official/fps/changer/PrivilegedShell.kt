@@ -54,11 +54,29 @@ object PrivilegedShell {
         false
     }
 
-    /** True when a root shell is available. Checked lazily; `Shell.getShell()` is cheap after the first call. */
-    fun rootReady(): Boolean = try {
-        Shell.getShell().isRoot
-    } catch (_: Throwable) {
-        false
+    @Volatile
+    private var cachedRoot: Boolean? = null
+
+    /**
+     * True when a root shell is available.
+     *
+     * `Shell.getShell()` blocks while libsu starts (or fails to start) a root process, so the
+     * answer is cached and only ever computed on the worker thread via [detectRoot]. Callers
+     * on the main thread read the cached value and never block.
+     */
+    fun rootReady(): Boolean = cachedRoot == true
+
+    /** Answers whether root works, on the worker thread, then hands the result back. */
+    fun detectRoot(done: ((Boolean) -> Unit)? = null) {
+        worker.execute {
+            val value = try {
+                Shell.getShell().isRoot
+            } catch (_: Throwable) {
+                false
+            }
+            cachedRoot = value
+            if (done != null) done(value)
+        }
     }
 
     /** Which transport a request should use right now. */
