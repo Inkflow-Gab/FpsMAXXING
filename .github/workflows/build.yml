@@ -31,7 +31,32 @@ jobs:
           gradle-version: '9.6.1'
 
       - name: Build APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        shell: bash
+        run: gradle assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Report Gradle failure details
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"]) / "gradle-build.log"
+          if not log.exists():
+              print("::error title=Gradle build::No Gradle output file was captured")
+              raise SystemExit(0)
+
+          lines = log.read_text(errors="replace").splitlines()
+          excerpt = lines[-40:]
+          for line in excerpt:
+              escaped = (line.replace("%", "%25")
+                             .replace("\r", "%0D")
+                             .replace("\n", "%0A")
+                             .replace(":", "%3A")
+                             .replace(",", "%2C"))
+              print(f"::error file=.github/workflows/build.yml,line=1,title=Gradle output::{escaped}")
+          PY
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
