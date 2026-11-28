@@ -53,14 +53,36 @@ object DeviceMetrics {
     private var prevTx = 0L
     private var prevNetAt = 0L
 
-    /** Reads CPU load from `/proc/stat`. Returns null until two samples exist. */
+    /**
+     * Whether this app can read `/proc/stat` directly.
+     *
+     * Android 9+ restricts /proc entries for third-party apps on many builds, so once a direct
+     * read is refused the count is fetched through the privileged shell instead of paying for a
+     * failing file open on every poll. `null` means "not tried yet".
+     */
+    @Volatile
+    private var directProcStat: Boolean? = null
+
+    /**
+     * CPU load as a percentage, or null until two samples exist.
+     * Call from a background thread: the fallback path runs a shell command.
+     */
     fun cpuPercent(): Int? {
-        val text = try {
-            java.io.File("/proc/stat").readText()
-        } catch (_: Throwable) {
-            return null
+        var text: String? = null
+        if (directProcStat != false) {
+            text = try {
+                java.io.File("/proc/stat").readText().also { directProcStat = true }
+            } catch (_: Throwable) {
+                directProcStat = false
+                null
+            }
         }
-        val line = text.lineSequence().firstOrNull { it.startsWith("cpu ") || it.startsWith("cpu\t") } ?: return null
+        if (text == null) {
+            val result = PrivilegedShell.executeBlocking("cat /proc/stat", timeoutSec = 4)
+            text = result.stdout.takeIf { result.ok && it.isNotBlank() }
+        }
+        val source = text ?: return null
+        val line = source.lineSequence().firstOrNull { it.startsWith("cpu ") || it.startsWith("cpu\t") } ?: return null
         val parts = line.trim().split(Regex("\\s+"))
         if (parts.size < 5) return null
         val idle = (parts.getOrNull(4)?.toLongOrNull() ?: 0L) + (parts.getOrNull(5)?.toLongOrNull() ?: 0L)

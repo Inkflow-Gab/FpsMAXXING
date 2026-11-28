@@ -1121,7 +1121,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         pendingGameSpaceEnable = false
-        startedHud = true
         gameSpacePreferences.edit()
             .putBoolean(BoostPreferences.KEY_ENABLED, true)
             .putBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, true)
@@ -1139,11 +1138,8 @@ class MainActivity : AppCompatActivity() {
         updateGameSpaceUi()
     }
 
-    private var startedHud = false
-
     private fun disableGameSpace() {
         pendingGameSpaceEnable = false
-        startedHud = false
         gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
         stopService(Intent(this, GameSpaceService::class.java))
         setHudSwitches(false)
@@ -1152,7 +1148,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startHudService() {
         if (!hasOverlayPermission() || !hasUsageAccess()) return
-        val intent = Intent(this, GameSpaceService::class.java).putExtra("nvh", startedHud)
+        val intent = Intent(this, GameSpaceService::class.java)
         try {
             ContextCompat.startForegroundService(this, intent)
         } catch (_: Throwable) {
