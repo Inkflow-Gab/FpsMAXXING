@@ -729,36 +729,64 @@
                         <TextView
                             android:id="@+id/fpsChip30"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="60" />
 
                         <TextView
                             android:id="@+id/fpsChip60"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="90" />
 
                         <TextView
                             android:id="@+id/fpsChip90"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="120" />
 
                         <TextView
                             android:id="@+id/fpsChip120"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="144" />
 
                         <TextView
                             android:id="@+id/fpsChip144"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="165" />
 
                         <TextView
                             android:id="@+id/fpsChip165"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="180" />
 
                         <TextView
                             android:id="@+id/fpsChip180"
                             style="@style/FpsChip"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
                             android:text="240" />
                     </LinearLayout>
 
@@ -859,18 +887,25 @@
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Android Game Mode" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="cmd game set + cmd game mode, addressed to this package only." />
                         </LinearLayout>
 
@@ -880,22 +915,32 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Prefer Performance mode" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Try Android's Performance mode before a custom mode." />
                         </LinearLayout>
 
@@ -905,22 +950,32 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Prioritize game process" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="am set-standby-bucket active — keeps this game out of App Standby throttling." />
                         </LinearLayout>
 
@@ -930,23 +985,33 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Stop heavy background apps" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:id="@+id/optionBackgroundAppsHint"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Curated list only — never system apps, Play services, Shizuku or the game itself." />
                         </LinearLayout>
 
@@ -956,22 +1021,32 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Silence notifications (DND)" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Turns on Do Not Disturb while playing; the previous value is restored when the session ends." />
                         </LinearLayout>
 
@@ -981,22 +1056,32 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Low-latency DNS (Cloudflare)" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Private DNS → one.one.one.one for the session; restored on stop." />
                         </LinearLayout>
 
@@ -1006,22 +1091,32 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Keep CPU awake" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Partial wake lock during the session; released the moment you stop." />
                         </LinearLayout>
 
@@ -1370,18 +1465,25 @@
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Auto-boost when the game opens" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Apply the saved plan once when the selected game reaches the foreground." />
                         </LinearLayout>
 
@@ -1391,22 +1493,32 @@
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <View style="@style/OptionDivider" />
+                    <View
+                        style="@style/OptionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp" />
 
                     <LinearLayout
                         style="@style/OptionRow"
-                        android:layout_width="match_parent">
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout style="@style/OptionRowText">
+                        <LinearLayout
+                            style="@style/OptionRowText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1">
 
                             <TextView
                                 style="@style/OptionTitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Prefer performance over battery" />
 
                             <TextView
                                 style="@style/OptionSubtitle"
                                 android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:text="Default for new games: try Android Performance mode first. It does not change system power policy." />
                         </LinearLayout>
 

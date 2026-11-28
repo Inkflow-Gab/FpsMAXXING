@@ -31,6 +31,32 @@ jobs:
         with:
           gradle-version: '9.6.1'
 
+      # Styles cannot carry android:layout_* attributes (they are layout params, applied by the
+      # parent), so a layout-only style used without explicit width/height crashes inflation at
+      # runtime. This gate fails the build instead of the app.
+      - name: Check every view declares layout params
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          A = '{http://schemas.android.com/apk/res/android}'
+          bad = []
+          for path in sorted(glob.glob("app/src/main/res/layout/*.xml")):
+              root = ET.parse(path).getroot()
+              for el in root.iter():
+                  if not isinstance(el.tag, str):
+                      continue
+                  tag = el.tag.split('}')[-1]
+                  if tag in ('include', 'merge', 'requestFocus'):
+                      continue
+                  if A + 'layout_width' not in el.attrib or A + 'layout_height' not in el.attrib:
+                      bad.append((path, tag, el.attrib.get(A + 'id', '(no id)')))
+          for b in bad:
+              print("::error file=%s,line=1,title=Missing layout params::%s %s needs layout_width and layout_height" % b)
+          print(f"{len(bad)} element(s) missing layout params")
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Build APK
         shell: bash
         run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"

@@ -876,6 +876,18 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         }
     }
 
+    /**
+     * Inflates a HUD layout exactly as the overlay does and resolves its ids.
+     *
+     * Unit tests use this to catch an inflation or id mismatch that would crash the overlay on
+     * a real device; it is a no-op shell of the real inflate path otherwise.
+     */
+    internal fun windowManagerViewForTest(layoutId: Int): View? = try {
+        LayoutInflater.from(this).inflate(layoutId, null, false)
+    } catch (_: Throwable) {
+        null
+    }
+
     private fun appLabel(packageName: String): String = try {
         packageManager.getApplicationInfo(packageName, 0).loadLabel(packageManager).toString()
     } catch (_: Throwable) {

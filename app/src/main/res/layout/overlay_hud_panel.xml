@@ -206,90 +206,126 @@
                 <LinearLayout
                     style="@style/HudMetricCell"
                     android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_margin="2dp"
                     android:layout_columnWeight="1">
 
                     <TextView
                         style="@style/HudMetricLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="CPU" />
 
                     <TextView
                         android:id="@+id/hudCpu"
                         style="@style/HudMetricValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="—" />
                 </LinearLayout>
 
                 <LinearLayout
                     style="@style/HudMetricCell"
                     android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_margin="2dp"
                     android:layout_columnWeight="1">
 
                     <TextView
                         style="@style/HudMetricLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="RAM" />
 
                     <TextView
                         android:id="@+id/hudRam"
                         style="@style/HudMetricValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="—" />
                 </LinearLayout>
 
                 <LinearLayout
                     style="@style/HudMetricCell"
                     android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_margin="2dp"
                     android:layout_columnWeight="1">
 
                     <TextView
                         style="@style/HudMetricLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="TEMP" />
 
                     <TextView
                         android:id="@+id/hudTemp"
                         style="@style/HudMetricValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="—" />
                 </LinearLayout>
 
                 <LinearLayout
                     style="@style/HudMetricCell"
                     android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_margin="2dp"
                     android:layout_columnWeight="1">
 
                     <TextView
                         style="@style/HudMetricLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="FRAME" />
 
                     <TextView
                         android:id="@+id/hudFrameTime"
                         style="@style/HudMetricValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="—" />
                 </LinearLayout>
 
                 <LinearLayout
                     style="@style/HudMetricCell"
                     android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_margin="2dp"
                     android:layout_columnWeight="1">
 
                     <TextView
                         style="@style/HudMetricLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="THERMAL" />
 
                     <TextView
                         android:id="@+id/hudThermal"
                         style="@style/HudMetricValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="—" />
                 </LinearLayout>
 
                 <LinearLayout
                     style="@style/HudMetricCell"
                     android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_margin="2dp"
                     android:layout_columnWeight="1">
 
                     <TextView
                         style="@style/HudMetricLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="NET" />
 
                     <TextView
                         android:id="@+id/hudNet"
                         style="@style/HudMetricValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="—" />
                 </LinearLayout>
             </GridLayout>

@@ -4,7 +4,11 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
-    <LinearLayout style="@style/SectionCard" android:layout_marginTop="0dp">
+    <LinearLayout
+        style="@style/SectionCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="0dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -24,7 +28,11 @@
             android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 
-    <LinearLayout style="@style/SectionCard">
+    <LinearLayout
+        style="@style/SectionCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -44,7 +52,11 @@
             android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 
-    <LinearLayout style="@style/SectionCard">
+    <LinearLayout
+        style="@style/SectionCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -64,7 +76,11 @@
             android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 
-    <LinearLayout style="@style/SectionCard">
+    <LinearLayout
+        style="@style/SectionCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
 
         <TextView
             android:layout_width="wrap_content"

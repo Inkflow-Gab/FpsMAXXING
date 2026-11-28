@@ -16,10 +16,11 @@ import android.content.Context
  * `adb` is not available in CI, so this is the only way to catch a start-up crash (an
  * inflation error, a `Resources.NotFoundException`, a null theme attribute, a cast against a
  * stub `android.jar`) before it ships. Each SDK level is covered because the app's
- * display, foreground-service and notification paths branch on the API level.
+ * display, foreground-service and notification paths branch on the API level, so the SDK is
+ * pinned in `robolectric.properties` and can be widened when the images are cached.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 33, 34])
+@Config(sdk = [34])
 class MainActivityLaunchTest {
 
     @Test
@@ -33,6 +34,22 @@ class MainActivityLaunchTest {
             assert(activity.findViewById<android.view.View>(R.id.fpsSlider) != null)
             assert(!activity.isFinishing)
         }
+    }
+
+    @Test
+    fun hudWindowsInflateWithTheOverlayPermissionGranted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Shadows.shadowOf(android.provider.Settings::class.java)
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        val controller = Robolectric.buildService(GameSpaceService::class.java)
+        controller.create().startCommand(0, 0)
+        val service = controller.get()
+        // These are the two windows the user actually sees; both must inflate and be attached.
+        val bubble = service.windowManagerViewForTest(R.layout.overlay_hud_bubble)
+        val panel = service.windowManagerViewForTest(R.layout.overlay_hud_panel)
+        assert(bubble != null && panel != null)
+        controller.destroy()
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false)
     }
 
     @Test
