@@ -42,9 +42,8 @@ object CommandDeck {
         val usesPanelHz: Boolean = false,
     )
 
-    private val pkgPattern = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")
-
-    fun valid(pkg: String) = pkgPattern.matches(pkg)
+    /** Same rule the boost pipeline uses, so the deck can never accept what it would refuse. */
+    fun valid(pkg: String) = BoostController.isValidPackageName(pkg)
 
     private fun q(value: String) = "'" + value.replace("'", "'\\''") + "'"
 

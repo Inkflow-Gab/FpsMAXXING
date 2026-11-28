@@ -382,7 +382,6 @@ class MainActivity : AppCompatActivity() {
             renderCommandLog()
             log("Console cleared.")
         }
-        buildCommandDeck()
         btnOverlayPermission.setOnClickListener { openOverlayPermissionSettings() }
         btnUsagePermission.setOnClickListener { openUsagePermissionSettings() }
         btnNotificationPermission.setOnClickListener { requestOrOpenNotificationSettings() }
@@ -913,7 +912,9 @@ class MainActivity : AppCompatActivity() {
         container.removeAllViews()
         val shizuku = PrivilegedShell.shizukuReady()
         val root = PrivilegedShell.rootReady()
-        val pkg = selectedTarget.packageName
+        // bindActions runs before the installed-game list is read, so this can be reached with
+        // no selection yet; an empty package simply disables the game-scoped rows.
+        val pkg = if (::selectedTarget.isInitialized) selectedTarget.packageName else ""
 
         for (group in CommandDeck.groups()) {
             val header = TextView(this).apply {
@@ -955,6 +956,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runDeckAction(action: CommandDeck.Action) {
+        if (!::selectedTarget.isInitialized) return
         val pkg = selectedTarget.packageName
         val command = CommandDeck.resolve(action, pkg, panelHz = DeviceMetrics.panelHz(this))
         if (command == null) {

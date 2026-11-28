@@ -35,9 +35,11 @@ class CommandDeckTest {
     fun packageActionsRefuseABlankOrMalformedSelection() {
         for (action in CommandDeck.actions().filter { it.needsPackage }) {
             assertNull(action.id, CommandDeck.resolve(action, ""))
-            assertNull(action.id, CommandDeck.resolve(action, "com.roblox"))
+            assertNull(action.id, CommandDeck.resolve(action, "roblox"))
             assertNull(action.id, CommandDeck.resolve(action, "com.roblox.client; rm -rf /"))
             assertNull(action.id, CommandDeck.resolve(action, "com.roblox.client all"))
+            assertNull(action.id, CommandDeck.resolve(action, "com.roblox.client && reboot"))
+            assertNull(action.id, CommandDeck.resolve(action, "com.roblox.client'$(id)"))
             assertNotNull(action.id, CommandDeck.resolve(action, game))
         }
     }
