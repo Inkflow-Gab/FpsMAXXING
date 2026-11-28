@@ -66,7 +66,8 @@ object SurfaceFlingerFpsMonitor {
      * global average is used and marked as such.
      */
     fun timestatsLayerBlock(dump: String, packageName: String): String? {
-        val blocks = dump.split(Regex("\n(?=layerName|Layer name)"), limit = -1)
+        // limit = 0 keeps every block (Kotlin rejects Java's -1 "split everywhere" sentinel).
+        val blocks = dump.split(Regex("\n(?=layerName|Layer name)"), limit = 0)
         val matching = blocks.firstOrNull { it.contains(packageName, ignoreCase = true) }
         return matching?.takeIf { it.contains("averageFPS") }
     }
