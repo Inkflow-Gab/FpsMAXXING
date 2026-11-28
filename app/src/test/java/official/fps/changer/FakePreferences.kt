@@ -77,7 +77,9 @@ class FakePreferences : SharedPreferences {
             staged.clear()
             removals.clear()
             clearRequested = false
-            listeners.forEach { it.onSharedPreferenceChanged(this@FakePreferences, null) }
+            listeners.forEach { listener ->
+                listener?.onSharedPreferenceChanged(this@FakePreferences, null)
+            }
         }
     }
 }
