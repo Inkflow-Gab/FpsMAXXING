@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The floating Game Space bubble. Always visible while the HUD is on; its headline number
+    is the selected game's measured frame rate, so the icon answers "what FPS am I getting?"
+    at a glance. A thin bar under the number fills in proportion to the panel's refresh rate.
+
+    Inflated by GameSpaceService into TYPE_APPLICATION_OVERLAY, so the fill below is the whole
+    background — no Activity theme paints behind it.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/hudBubbleRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/hudBubble"
+        android:layout_width="78dp"
+        android:layout_height="78dp"
+        android:clickable="true"
+        android:contentDescription="Game Space live FPS bubble. Tap to open controls."
+        android:focusable="true"
+        app:cardBackgroundColor="#F20B0F14"
+        app:cardCornerRadius="26dp"
+        app:cardElevation="10dp"
+        app:strokeColor="#4D4DE1A0"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/hudLiveDot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/bg_hud_dot" />
+
+                <TextView
+                    android:id="@+id/hudBubbleValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:text="—"
+                    android:textColor="#E9F7F0"
+                    android:textSize="25sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/hudBubbleUnit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.14"
+                android:text="FPS"
+                android:textColor="#8FA79B"
+                android:textSize="9sp" />
+
+            <FrameLayout
+                android:layout_width="48dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="5dp"
+                android:background="@drawable/bg_hud_track">
+
+                <View
+                    android:id="@+id/hudBubbleBar"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_hud_fill" />
+            </FrameLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</LinearLayout>

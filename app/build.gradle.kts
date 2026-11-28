@@ -13,8 +13,8 @@ android {
         applicationId = "official.fps.changer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "3.2"
+        versionCode = 7
+        versionName = "4.0"
     }
 
     buildTypes {
@@ -32,6 +32,7 @@ android {
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.13.0")
+    implementation("androidx.core:core-ktx:1.19.0")
     implementation("com.google.android.material:material:1.14.0")
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
     implementation("dev.rikka.shizuku:api:13.1.5")

@@ -5,17 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -25,141 +24,206 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
-import rikka.shizuku.Shizuku
+import com.google.android.material.card.MaterialCardView
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Opt-in Game Space monitor. Usage Access detects only the selected package;
- * the user's overlay permission shows its live FPS and dismissible controls.
+ * Game Space: the floating HUD plus the live boost session.
+ *
+ * What it does while [BoostPreferences.KEY_ENABLED] is on:
+ *  - Shows a draggable bubble whose headline number is the selected game's frame rate as
+ *    measured by SurfaceFlinger. Tapping it opens the full telemetry panel.
+ *  - Polls read-only telemetry (CPU, RAM, battery temperature, thermal status, network) for
+ *    that panel, on a background thread, and stops polling when the screen is off.
+ *  - Applies the selected game's [BoostPlan] when the game comes to the front, and restores
+ *    the system changes when the session ends.
+ *
+ * What it refuses to do: run a boost for any package other than the selected one, keep a
+ * system-wide tweak alive after the session ends, or touch the game when it is not running.
  */
-class GameSpaceService : Service() {
+class GameSpaceService : Service(), SessionSupervisor.Listener {
+
     companion object {
+        private const val TAG = "GameSpaceService"
+
+        const val ACTION_REAPPLY = "official.fps.changer.action.REAPPLY_GAME_MODE"
+        const val ACTION_RESTORE = "official.fps.changer.action.RESTORE_GAME_MODE"
+        const val ACTION_SYNC_SELECTION = "official.fps.changer.action.SYNC_SELECTED_GAME"
+        const val ACTION_STOP = "official.fps.changer.action.STOP_GAME_SPACE"
+        const val ACTION_HIDE_OVERLAY = "official.fps.changer.action.HIDE_OVERLAY"
+        const val ACTION_ENABLE_OVERLAY = "official.fps.changer.action.ENABLE_OVERLAY"
+
         private const val CHANNEL_ID = "game_space_monitor"
         private const val NOTIFICATION_ID = 3412
-        private const val POLL_INTERVAL_MS = 1_000L
-        private const val FPS_POLL_INTERVAL_MS = 2_000L
-        const val ACTION_REAPPLY = "official.fps.changer.action.REAPPLY_GAME_MODE"
-        const val ACTION_SYNC_SELECTION = "official.fps.changer.action.SYNC_SELECTED_GAME"
-        private const val ACTION_STOP = "official.fps.changer.action.STOP_GAME_SPACE"
+        private const val FPS_INTERVAL_MS = 1_000L
+        private const val TELEMETRY_INTERVAL_MS = 2_000L
+        private const val REQUEST_OPEN = 10
+        private const val REQUEST_STOP = 11
+        private const val REQUEST_RESTORE = 12
     }
 
-    private val gameSpacePrefs by lazy {
+    private val prefs by lazy {
         getSharedPreferences(BoostPreferences.GAME_SPACE_STORE, Context.MODE_PRIVATE)
     }
     private val perGamePrefs by lazy {
         getSharedPreferences(BoostPreferences.PER_GAME_STORE, Context.MODE_PRIVATE)
     }
-    private val mainHandler = Handler(android.os.Looper.getMainLooper())
-    private var detectorThread: HandlerThread? = null
-    private var detectorHandler: Handler? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var workerThread: HandlerThread? = null
+    private var worker: Handler? = null
     private var fpsThread: HandlerThread? = null
     private var fpsHandler: Handler? = null
+
     private var windowManager: WindowManager? = null
-    private var usageStatsManager: UsageStatsManager? = null
-    @Volatile private var selectedPackage: String? = null
-    private var observedPackage: String? = null
-    private var eventCursor = System.currentTimeMillis() - 24L * 60L * 60L * 1_000L
-    private var eventHistoryBootstrapped = false
-    @Volatile private var activeGamePackage: String? = null
-    @Volatile private var fpsPollPackage: String? = null
-    private var lastAutoBoostPackage: String? = null
-    private var overlayRoot: View? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
-    private var panel: View? = null
-    private var gameNameView: TextView? = null
-    private var gameIconView: ImageView? = null
-    private var currentFpsView: TextView? = null
-    private var fpsBubbleValueView: TextView? = null
-    private var fpsHintView: TextView? = null
-    private var targetFpsView: TextView? = null
-    private var statusView: TextView? = null
-    private var boostButton: MaterialButton? = null
-    private var isExpanded = false
+    private var bubbleView: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var panelView: View? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var panelExpanded = false
+    private var hudVisible = true
+
+    private var bubbleValue: TextView? = null
+    private var bubbleUnit: TextView? = null
+    private var bubbleBar: View? = null
+    private var bubbleDot: View? = null
+    private var panelGameName: TextView? = null
+    private var panelGameIcon: ImageView? = null
+    private var panelStatePill: TextView? = null
+    private var panelFps: TextView? = null
+    private var panelFpsSource: TextView? = null
+    private var panelTargetFps: TextView? = null
+    private var panelHz: TextView? = null
+    private var panelCpu: TextView? = null
+    private var panelRam: TextView? = null
+    private var panelTemp: TextView? = null
+    private var panelFrameTime: TextView? = null
+    private var panelThermal: TextView? = null
+    private var panelNet: TextView? = null
+    private var panelStatus: TextView? = null
+    private var panelBoostButton: MaterialButton? = null
+
     private var dragStartX = 0f
     private var dragStartY = 0f
     private var dragOriginX = 0
     private var dragOriginY = 0
-    private var didDrag = false
+    private var dragMoved = false
+    private var touchSlop = 12
 
-    private val pollTask = object : Runnable {
+    @Volatile
+    private var selectedPackage: String? = null
+    @Volatile
+    private var lastFps: Int? = null
+    @Volatile
+    private var lastFpsSource: SurfaceFlingerFpsMonitor.Source? = null
+    private var panelHzValue = 60
+    private var boostInFlight = false
+
+    private val fpsTick = object : Runnable {
         override fun run() {
-            val foreground = detectForegroundPackage()
-            mainHandler.post { updateActiveGame(foreground) }
-            detectorHandler?.postDelayed(this, POLL_INTERVAL_MS)
+            pollFps()
+            fpsHandler?.postDelayed(this, FPS_INTERVAL_MS)
         }
     }
 
-    private val fpsPollTask = object : Runnable {
+    private val telemetryTick = object : Runnable {
         override fun run() {
-            val packageName = fpsPollPackage ?: return
-            if (activeGamePackage != packageName || selectedPackage != packageName) return
-            val reading = readSelectedGameFps(packageName)
-            mainHandler.post {
-                if (activeGamePackage == packageName && selectedPackage == packageName) {
-                    renderFps(reading.first, reading.second)
-                }
-            }
-            if (activeGamePackage == packageName && selectedPackage == packageName) {
-                fpsHandler?.postDelayed(this, FPS_POLL_INTERVAL_MS)
-            }
+            pollTelemetry()
+            worker?.postDelayed(this, TELEMETRY_INTERVAL_MS)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        CommandLog.install(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        usageStatsManager = getSystemService(USAGE_STATS_SERVICE) as? UsageStatsManager
-        detectorThread = HandlerThread("game-space-monitor").also { it.start() }
-        detectorHandler = Handler(detectorThread!!.looper)
-        fpsThread = HandlerThread("game-space-fps-monitor").also { it.start() }
+        touchSlop = (12 * resources.displayMetrics.density).roundToInt()
+        workerThread = HandlerThread("game-space-telemetry").also { it.start() }
+        worker = Handler(workerThread!!.looper)
+        fpsThread = HandlerThread("game-space-fps").also { it.start() }
         fpsHandler = Handler(fpsThread!!.looper)
+        panelHzValue = DeviceMetrics.panelHz(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        selectedPackage = gameSpacePrefs.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
-            ?.takeIf { it.isNotBlank() }
-        if (activeGamePackage != null && activeGamePackage != selectedPackage) {
-            updateActiveGame(null)
-        }
+        CommandLog.install(this)
         createNotificationChannel()
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        if (intent?.action != ACTION_STOP) {
+            // every path that reaches here was started with startForegroundService
+            startForegroundCompat(buildNotification(SessionSupervisor.isActive()))
         }
-        detectorHandler?.removeCallbacks(pollTask)
-        detectorHandler?.post(pollTask)
-        if (intent?.action == ACTION_REAPPLY) {
-            val active = activeGamePackage?.takeIf { it == selectedPackage }
-            if (active != null) {
-                applySavedBoost(active, automatic = false)
-            } else {
-                detectorHandler?.post {
-                    val foreground = detectForegroundPackage()
-                    mainHandler.post {
-                        updateActiveGame(foreground)
-                        if (foreground != null &&
-                            foreground == selectedPackage &&
-                            !gameSpacePrefs.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)
-                        ) {
-                            applySavedBoost(foreground, automatic = false)
-                        }
+
+        when (intent?.action) {
+            ACTION_STOP -> {
+                gameFinished()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RESTORE -> {
+                SessionSupervisor.end(this, this)
+                updateNotification(active = false)
+                setStatus("Restored. Game mode, DND and DNS returned to their saved values.")
+                return START_STICKY
+            }
+            ACTION_HIDE_OVERLAY -> {
+                hudVisible = false
+                prefs.edit().putBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, false).apply()
+                hideOverlayWindows()
+                updateNotification(SessionSupervisor.isActive())
+                return START_STICKY
+            }
+            ACTION_ENABLE_OVERLAY -> {
+                hudVisible = true
+                prefs.edit().putBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, true).apply()
+                ensureOverlay()
+                updateNotification(SessionSupervisor.isActive())
+                return START_STICKY
+            }
+        }
+
+        selectedPackage = prefs.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
+            ?.takeIf { BoostController.isValidPackageName(it) }
+        panelHzValue = DeviceMetrics.panelHz(this)
+
+        if (!Settings.canDrawOverlays(this)) {
+            prefs.edit().putBoolean(BoostPreferences.KEY_ENABLED, false).apply()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        hudVisible = prefs.getBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, true)
+        SessionSupervisor.start(this, this)
+        if (hudVisible) ensureOverlay()
+
+        val knownForeground = ForegroundApp.current(this)
+        onForegroundPackage(knownForeground)
+
+        scheduleFpsTicks()
+        worker?.removeCallbacks(telemetryTick)
+        worker?.post(telemetryTick)
+
+        when (intent?.action) {
+            ACTION_REAPPLY -> {
+                val active = SessionSupervisor.activePackage
+                if (active != null && active == selectedPackage) {
+                    runBoost(active, automatic = false)
+                } else {
+                    val pkg = selectedPackage
+                    if (pkg != null && knownForeground == pkg) {
+                        runBoost(pkg, automatic = false)
+                    } else {
+                        setStatus("Open ${appLabel(pkg ?: "")} first — boosts run only for the selected game.")
                     }
                 }
+            }
+            ACTION_SYNC_SELECTION -> {
+                if (SessionSupervisor.activePackage != selectedPackage) {
+                    SessionSupervisor.end(this, this)
+                    setStatus("Selection changed to ${appLabel(selectedPackage.orEmpty())}.")
+                }
+                refreshGameHeader()
             }
         }
         return START_STICKY
@@ -168,337 +232,574 @@ class GameSpaceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        detectorHandler?.removeCallbacksAndMessages(null)
-        detectorThread?.quitSafely()
         fpsHandler?.removeCallbacksAndMessages(null)
         fpsThread?.quitSafely()
-        removeOverlay()
-        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else stopForeground(true)
+        worker?.removeCallbacksAndMessages(null)
+        workerThread?.quitSafely()
+        SessionSupervisor.stop()
+        hideOverlayWindows()
         super.onDestroy()
     }
+
+    // ── Session callbacks ────────────────────────────────────────────────────────
+
+    override fun onForegroundPackage(packageName: String?) {
+        val selected = selectedPackage ?: return
+        refreshGameHeader()
+        if (packageName == selected) {
+            if (!SessionSupervisor.isActive() || SessionSupervisor.activePackage != selected) {
+                // Fresh launch of the selected game: apply the saved plan once.
+                if (prefs.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)) {
+                    runBoost(selected, automatic = true)
+                } else {
+                    setStatus("Game detected. Tap Boost to apply the saved plan.")
+                    restartFpsPoller()
+                }
+            }
+        } else if (packageName != null && packageName != this.packageName && packageName != "official.fps.changer") {
+            // The selected game is not what the user is looking at; there is nothing to
+            // measure, so the bubble says so rather than showing the other app's cadence.
+            lastFps = null
+            lastFpsSource = null
+            renderFps()
+        }
+    }
+
+    override fun onSessionChanged(packageName: String?, active: Boolean) {
+        mainHandler.post {
+            if (packageName != null && packageName != selectedPackage) return@post
+            panelStatePill?.text = if (active) "LIVE" else "IDLE"
+            if (active) {
+                setStatus("Boost active for ${appLabel(packageName.orEmpty())}.")
+            } else {
+                lastFps = null
+                lastFpsSource = null
+                renderFps()
+                setStatus("Session ended. Saved system values were restored.")
+            }
+            updateNotification(active)
+            refreshGameHeader()
+        }
+    }
+
+    // ── Boost ────────────────────────────────────────────────────────────────────
+
+    private fun runBoost(packageName: String, automatic: Boolean) {
+        if (boostInFlight) return
+        val selected = prefs.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
+        if (packageName != selectedPackage || packageName != selected) {
+            setStatus("Ignored: ${appLabel(packageName)} is not the selected game.")
+            return
+        }
+        val plan = BoostPlanStore.load(perGamePrefs, packageName)
+        boostInFlight = true
+        panelBoostButton?.isEnabled = false
+        panelBoostButton?.text = "Boosting…"
+        setStatus(if (automatic) "Auto-applying ${plan.fps} FPS for this game…" else "Applying ${plan.fps} FPS…")
+
+        Thread {
+            var report: BoostController.Report? = null
+            BoostController.apply(this, packageName, plan, done = { report = it })
+            val finished = report
+            mainHandler.post {
+                boostInFlight = false
+                panelBoostButton?.isEnabled = true
+                panelBoostButton?.text = "Boost"
+                if (packageName != selectedPackage) return@post
+                if (finished == null) return@post
+                val summary = finished.steps
+                    .filter { it.ok != null }
+                    .joinToString(" · ") { step -> (if (step.ok == true) "✓ " else "× ") + step.label }
+                setStatus(
+                    if (finished.anySuccess) "Applied for ${appLabel(packageName)}\n$summary"
+                    else "Nothing was accepted by Android\n$summary"
+                )
+                if (finished.anySuccess) {
+                    SessionSupervisor.begin(packageName, plan.keepCpuAwake, this)
+                }
+                restartFpsPoller()
+                updateNotification(SessionSupervisor.isActive())
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun gameFinished() {
+        SessionSupervisor.end(this, this)
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else stopForeground(true)
+    }
+
+    // ── Overlay ──────────────────────────────────────────────────────────────────
+
+    private fun ensureOverlay() {
+        if (!Settings.canDrawOverlays(this)) return
+        showBubble()
+        if (panelExpanded) showPanel()
+        refreshGameHeader()
+        renderFps()
+    }
+
+    private fun showBubble() {
+        if (bubbleView != null) return
+        val view = LayoutInflater.from(this).inflate(R.layout.overlay_hud_bubble, null, false)
+        bubbleValue = view.findViewById(R.id.hudBubbleValue)
+        bubbleUnit = view.findViewById(R.id.hudBubbleUnit)
+        bubbleBar = view.findViewById(R.id.hudBubbleBar)
+        bubbleDot = view.findViewById(R.id.hudLiveDot)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = clampX(prefs.getInt(BoostPreferences.KEY_OVERLAY_X, defaultBubbleX()))
+            y = clampY(prefs.getInt(BoostPreferences.KEY_OVERLAY_Y, defaultBubbleY()))
+        }
+        try {
+            windowManager?.addView(view, params)
+        } catch (error: Throwable) {
+            setStatus("Could not add the floating HUD: ${error.message ?: "permission revoked"}.")
+            return
+        }
+        bubbleParams = params
+        bubbleView = view
+        bindBubbleTouch(view)
+        renderFps()
+    }
+
+    private fun bindBubbleTouch(view: View) {
+        var downAt = 0L
+        view.findViewById<View>(R.id.hudBubble).setOnTouchListener { _, event ->
+            val params = bubbleParams ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = event.rawX
+                    dragStartY = event.rawY
+                    dragOriginX = params.x
+                    dragOriginY = params.y
+                    dragMoved = false
+                    downAt = System.currentTimeMillis()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - dragStartX).roundToInt()
+                    val dy = (event.rawY - dragStartY).roundToInt()
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) dragMoved = true
+                    if (dragMoved) {
+                        params.x = clampX(dragOriginX + dx)
+                        params.y = clampY(dragOriginY + dy)
+                        safeUpdate(bubbleView, params)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val tapped = !dragMoved && System.currentTimeMillis() - downAt < 400
+                    if (dragMoved) {
+                        prefs.edit()
+                            .putInt(BoostPreferences.KEY_OVERLAY_X, params.x)
+                            .putInt(BoostPreferences.KEY_OVERLAY_Y, params.y)
+                            .apply()
+                    } else if (tapped) {
+                        togglePanel()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> false
+            }
+        }
+    }
+
+    private fun togglePanel() {
+        panelExpanded = !panelExpanded
+        prefs.edit().putBoolean(BoostPreferences.KEY_OVERLAY_EXPANDED, panelExpanded).apply()
+        if (panelExpanded) showPanel() else hidePanel()
+    }
+
+    private fun showPanel() {
+        if (panelView != null) return
+        val view = LayoutInflater.from(this).inflate(R.layout.overlay_hud_panel, null, false)
+        panelGameName = view.findViewById(R.id.hudGameName)
+        panelGameIcon = view.findViewById(R.id.hudGameIcon)
+        panelStatePill = view.findViewById(R.id.hudStatePill)
+        panelFps = view.findViewById(R.id.hudFpsValue)
+        panelFpsSource = view.findViewById(R.id.hudFpsSource)
+        panelTargetFps = view.findViewById(R.id.hudTargetFps)
+        panelHz = view.findViewById(R.id.hudPanelHz)
+        panelCpu = view.findViewById(R.id.hudCpu)
+        panelRam = view.findViewById(R.id.hudRam)
+        panelTemp = view.findViewById(R.id.hudTemp)
+        panelFrameTime = view.findViewById(R.id.hudFrameTime)
+        panelThermal = view.findViewById(R.id.hudThermal)
+        panelNet = view.findViewById(R.id.hudNet)
+        panelStatus = view.findViewById(R.id.hudStatus)
+        panelBoostButton = view.findViewById(R.id.hudBtnBoost)
+
+        view.findViewById<View>(R.id.hudBtnCollapse).setOnClickListener { togglePanel() }
+        view.findViewById<View>(R.id.hudBtnBoost).setOnClickListener {
+            val pkg = selectedPackage ?: return@setOnClickListener
+            if (SessionSupervisor.isActive()) {
+                SessionSupervisor.end(this, this)
+            } else {
+                runBoost(pkg, automatic = false)
+            }
+        }
+        view.findViewById<View>(R.id.hudBtnRestore).setOnClickListener {
+            setStatus("Restoring game mode, DND and DNS…")
+            SessionSupervisor.end(this, this)
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = clampPanelX(prefs.getInt(BoostPreferences.KEY_OVERLAY_X, defaultBubbleX()))
+            y = clampPanelY(prefs.getInt(BoostPreferences.KEY_OVERLAY_Y, defaultBubbleY()))
+        }
+        try {
+            windowManager?.addView(view, params)
+        } catch (_: Throwable) {
+            return
+        }
+        panelParams = params
+        panelView = view
+        view.post { positionPanel(view, params) }
+        refreshGameHeader()
+        renderFps()
+        setStatus(
+            if (SessionSupervisor.isActive()) "Boost active."
+            else "Tap Boost to apply the saved plan for this game."
+        )
+    }
+
+    private fun positionPanel(view: View, params: WindowManager.LayoutParams) {
+        if (view.width == 0 || view.height == 0) return
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val rightSide = params.x > screenW / 2
+        params.x = if (rightSide) {
+            (screenW - view.width - dp(10)).coerceAtLeast(0)
+        } else {
+            dp(10)
+        }
+        params.y = params.y.coerceIn(0, (screenH - view.height - dp(10)).coerceAtLeast(0))
+        safeUpdate(view, params)
+    }
+
+    private fun hidePanel() {
+        val view = panelView ?: return
+        try {
+            if (view.parent != null) windowManager?.removeView(view)
+        } catch (_: Throwable) {
+        }
+        panelView = null
+        panelParams = null
+        panelFps = null
+        panelCpu = null
+        panelRam = null
+        panelTemp = null
+        panelFrameTime = null
+        panelThermal = null
+        panelNet = null
+        panelStatus = null
+        panelBoostButton = null
+    }
+
+    private fun hideOverlayWindows() {
+        hidePanel()
+        val view = bubbleView ?: return
+        try {
+            if (view.parent != null) windowManager?.removeView(view)
+        } catch (_: Throwable) {
+        }
+        bubbleView = null
+        bubbleParams = null
+        bubbleValue = null
+        bubbleUnit = null
+        bubbleBar = null
+        bubbleDot = null
+    }
+
+    // ── Telemetry ────────────────────────────────────────────────────────────────
+
+    private fun scheduleFpsTicks() {
+        fpsHandler?.removeCallbacks(fpsTick)
+        fpsHandler?.post(fpsTick)
+    }
+
+    private fun restartFpsPoller() {
+        lastFps = null
+        lastFpsSource = null
+        renderFps()
+        scheduleFpsTicks()
+    }
+
+    /** Reads the selected game's frame rate; never another app's. */
+    private fun pollFps() {
+        val pkg = selectedPackage ?: return
+        if (SessionSupervisor.activePackage != pkg) {
+            lastFps = null
+            lastFpsSource = null
+            mainHandler.post { renderFps() }
+            return
+        }
+        if (!PrivilegedShell.shizukuReady()) {
+            mainHandler.post {
+                setStatus("FPS needs Shizuku. Start Shizuku and grant access, then open the app.")
+                renderFps()
+            }
+            return
+        }
+        val cachedLayer = prefs.getString(BoostPreferences.layerKey(pkg), null)
+        val reading = SurfaceFlingerFpsMonitor.read(pkg, cachedLayer)
+        val clamped = reading?.let {
+            SurfaceFlingerFpsMonitor.clampToPanel(it.fps, panelHzValue)
+        }
+        mainHandler.post {
+            if (pkg != selectedPackage) return@post
+            lastFps = clamped
+            lastFpsSource = reading?.source
+            if (clamped == null) {
+                setStatus("No fresh SurfaceFlinger frame data for this game yet.")
+            }
+            renderFps()
+        }
+    }
+
+    private fun pollTelemetry() {
+        if (!hudVisible || (panelView == null && bubbleView == null)) return
+        if (!isInteractive()) return
+        val pkg = selectedPackage
+        val panelHz = DeviceMetrics.panelHz(this)
+        panelHzValue = panelHz
+        val snapshot = DeviceMetrics.snapshot(this, panelHz)
+        val frameMs = lastFps?.takeIf { it > 0 }?.let { 1000f / it }
+        mainHandler.post {
+            if (pkg != selectedPackage) return@post
+            panelHzValue = panelHz
+            panelCpu?.text = snapshot.cpuPercent?.let { "$it%" } ?: "—"
+            panelRam?.text = snapshot.ramUsedPercent?.let { "$it%" } ?: "—"
+            panelTemp?.text = snapshot.batteryTempC?.let { "${it.roundToInt()}°C" } ?: "—"
+            panelThermal?.text = snapshot.thermalLabel
+            panelNet?.text = snapshot.netKbps?.let { formatNet(it) } ?: "—"
+            panelFrameTime?.text = frameMs?.let { "%.1f ms".format(it) } ?: "—"
+            tintThermal(snapshot.thermalStatus)
+            updateQuickStats()
+        }
+    }
+
+    private fun isInteractive(): Boolean = try {
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        pm.isInteractive
+    } catch (_: Throwable) {
+        true
+    }
+
+    private fun updateQuickStats() {
+        if (panelView == null) {
+            bubbleDot?.visibility = if (lastFps != null) View.VISIBLE else View.INVISIBLE
+        }
+    }
+
+    private fun tintThermal(status: Int) {
+        val color = when (status) {
+            0 -> ContextCompat.getColor(this, R.color.hud_good)
+            1 -> ContextCompat.getColor(this, R.color.hud_warm)
+            2 -> ContextCompat.getColor(this, R.color.hud_hot)
+            else -> ContextCompat.getColor(this, R.color.hud_critical)
+        }
+        panelThermal?.setTextColor(color)
+    }
+
+    // ── Rendering ───────────────────────────────────────────────────────────────
+
+    private fun renderFps() {
+        val fpsText = lastFps?.toString() ?: "—"
+        bubbleValue?.text = fpsText
+        panelFps?.text = fpsText
+        panelFpsSource?.text = when (lastFpsSource) {
+            SurfaceFlingerFpsMonitor.Source.TIMESTATS -> "FPS · SurfaceFlinger"
+            SurfaceFlingerFpsMonitor.Source.LATENCY -> "FPS · layer latency"
+            null -> "FPS"
+        }
+        val hz = panelHzValue.coerceAtLeast(30)
+        val target = lastFps ?: 0
+        val fraction = (target.toFloat() / hz.toFloat()).coerceIn(0f, 1f)
+        bubbleBar?.let { bar ->
+            val trackWidth = dp(48)
+            val params = bar.layoutParams ?: return@let
+            params.width = (trackWidth * fraction).roundToInt()
+            bar.layoutParams = params
+            bar.background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat()
+                setColor(
+                    if (fraction > 0.9f) ContextCompat.getColor(this@GameSpaceService, R.color.hud_good)
+                    else if (fraction > 0.6f) ContextCompat.getColor(this@GameSpaceService, R.color.hud_warm)
+                    else ContextCompat.getColor(this@GameSpaceService, R.color.hud_hot)
+                )
+            }
+        }
+        bubbleDot?.visibility = when {
+            lastFps != null -> View.VISIBLE
+            else -> View.INVISIBLE
+        }
+        if (panelFps != null) {
+            val color = when {
+                lastFps == null -> ContextCompat.getColor(this, R.color.hud_muted)
+                lastFps >= hz * 0.9 -> ContextCompat.getColor(this, R.color.hud_good)
+                lastFps >= hz * 0.6 -> ContextCompat.getColor(this, R.color.hud_warm)
+                else -> ContextCompat.getColor(this, R.color.hud_hot)
+            }
+            panelFps?.setTextColor(color)
+        }
+        bubbleView?.findViewById<View>(R.id.hudBubble)?.contentDescription =
+            if (lastFps == null) "Game Space bubble, FPS unavailable. Tap for controls."
+            else "Game Space bubble, $lastFps frames per second. Tap for controls."
+    }
+
+    private fun refreshGameHeader() {
+        val pkg = selectedPackage ?: return
+        val label = appLabel(pkg)
+        panelGameName?.text = label
+        panelGameIcon?.setImageDrawable(appIcon(pkg))
+        val plan = BoostPlanStore.load(perGamePrefs, pkg)
+        panelTargetFps?.text = plan.fps.toString()
+        panelHz?.text = "panel $panelHzValue Hz"
+        panelStatePill?.text = if (SessionSupervisor.isActive()) "LIVE" else "IDLE"
+        bubbleUnit?.text = "FPS"
+    }
+
+    private fun setStatus(message: String) {
+        mainHandler.post {
+            panelStatus?.text = message
+            CommandLog.append(this, "HUD", selectedPackage, message)
+        }
+    }
+
+    private fun formatNet(kbps: Long): String = when {
+        kbps >= 1000 -> "%.1f Mb/s".format(kbps / 1000.0)
+        else -> "$kbps kb/s"
+    }
+
+    // ── Window helpers ──────────────────────────────────────────────────────────
+
+    private fun safeUpdate(view: View?, params: WindowManager.LayoutParams?) {
+        if (view == null || params == null) return
+        try {
+            windowManager?.updateViewLayout(view, params)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun screenWidth() = resources.displayMetrics.widthPixels
+    private fun screenHeight() = resources.displayMetrics.heightPixels
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun defaultBubbleX() = (screenWidth() - dp(78) - dp(12)).coerceAtLeast(dp(12))
+    private fun defaultBubbleY() = dp(140)
+
+    private fun clampX(x: Int): Int {
+        val width = bubbleView?.width?.takeIf { it > 0 } ?: dp(78)
+        return x.coerceIn(0, (screenWidth() - width).coerceAtLeast(0))
+    }
+
+    private fun clampY(y: Int): Int {
+        val height = bubbleView?.height?.takeIf { it > 0 } ?: dp(78)
+        return y.coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+    }
+
+    private fun clampPanelX(x: Int): Int = x.coerceIn(0, (screenWidth() - dp(296)).coerceAtLeast(0))
+    private fun clampPanelY(y: Int): Int = y.coerceIn(0, (screenHeight() - dp(120)).coerceAtLeast(0))
+
+    // ── Notification ────────────────────────────────────────────────────────────
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                "Game Space",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Shows when Game Space is monitoring a foreground game."
+            NotificationChannel(CHANNEL_ID, "Game Space HUD", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Floating FPS HUD and game-only boost session."
                 setShowBadge(false)
             }
         )
     }
 
-    private fun buildNotification(): Notification {
-        val openApp = PendingIntent.getActivity(
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } catch (_: Throwable) {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun buildNotification(active: Boolean): Notification {
+        val open = PendingIntent.getActivity(
             this,
-            0,
+            REQUEST_OPEN,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val restore = PendingIntent.getService(
+            this,
+            REQUEST_RESTORE,
+            Intent(this, GameSpaceService::class.java).setAction(ACTION_RESTORE),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getService(
+            this,
+            REQUEST_STOP,
+            Intent(this, GameSpaceService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val pkg = selectedPackage
+        val label = if (pkg != null) appLabel(pkg) else "no game selected"
+        val fps = lastFps?.let { "$it FPS" }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_game_space_24)
-            .setContentTitle("Game Space is on")
-            .setContentText(selectedPackage?.let { "Watching ${appLabel(it)} for live FPS controls." } ?: "Select a game in Booster to enable game-only controls.")
-            .setContentIntent(openApp)
+            .setContentTitle(if (active) "Gaming • $label" else "Game Space HUD is on")
+            .setContentText(
+                when {
+                    active && fps != null -> "Live $fps • watching $label only"
+                    active -> "Watching $label only"
+                    else -> "Floating FPS HUD is ready. Watching $label."
+                }
+            )
+            .setContentIntent(open)
             .setOngoing(true)
+            .setSilent(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(R.drawable.ic_restart_24, "Restore", restore)
+            .addAction(R.drawable.ic_close_24, "Stop", stop)
             .build()
     }
 
-    private fun detectForegroundPackage(): String? {
-        val manager = usageStatsManager ?: return null
-        val now = System.currentTimeMillis()
-        val begin = if (eventHistoryBootstrapped) {
-            (eventCursor - 1_500L).coerceAtLeast(now - 12_000L)
-        } else {
-            (now - 24L * 60L * 60L * 1_000L).coerceAtLeast(0L)
-        }
-        return try {
-            val events = manager.queryEvents(begin, now)
-            val event = UsageEvents.Event()
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                val pkg = event.packageName ?: continue
-                when {
-                    isForegroundEvent(event.eventType) -> observedPackage = pkg
-                    isBackgroundEvent(event.eventType) && observedPackage == pkg -> observedPackage = null
-                }
-            }
-            eventCursor = now
-            eventHistoryBootstrapped = true
-            observedPackage?.takeIf { it == selectedPackage }
-        } catch (_: SecurityException) {
-            eventCursor = now
-            eventHistoryBootstrapped = true
-            null
-        } catch (_: Throwable) {
-            eventCursor = now
-            eventHistoryBootstrapped = true
-            null
-        }
-    }
-
-    private fun isForegroundEvent(type: Int): Boolean =
-        type == UsageEvents.Event.MOVE_TO_FOREGROUND ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && type == UsageEvents.Event.ACTIVITY_RESUMED)
-
-    private fun isBackgroundEvent(type: Int): Boolean =
-        type == UsageEvents.Event.MOVE_TO_BACKGROUND ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                (type == UsageEvents.Event.ACTIVITY_PAUSED || type == UsageEvents.Event.ACTIVITY_STOPPED))
-
-    private fun updateActiveGame(packageName: String?) {
-        val selectedForeground = packageName?.takeIf { it == selectedPackage }
-        if (selectedForeground == activeGamePackage) return
-        activeGamePackage = selectedForeground
-        fpsHandler?.removeCallbacks(fpsPollTask)
-        fpsPollPackage = selectedForeground
-        if (selectedForeground == null) {
-            lastAutoBoostPackage = null
-            removeOverlay()
-            return
-        }
-
-        showOverlay(selectedForeground)
-        renderFps(null, "Waiting for fresh SurfaceFlinger frame data…")
-        fpsHandler?.post(fpsPollTask)
-        if (lastAutoBoostPackage != selectedForeground) {
-            lastAutoBoostPackage = selectedForeground
-            if (gameSpacePrefs.getBoolean(BoostPreferences.KEY_AUTO_BOOST, true)) {
-                applySavedBoost(selectedForeground, automatic = true)
-            } else {
-                setOverlayStatus("Selected game detected • tap to apply its saved request.")
-            }
-        }
-    }
-
-    private fun showOverlay(packageName: String) {
-        if (!Settings.canDrawOverlays(this)) return
-        val root = overlayRoot ?: run {
-            val view = LayoutInflater.from(this).inflate(R.layout.view_game_space_overlay, null, false)
-            overlayRoot = view
-            panel = view.findViewById(R.id.gameSpacePanel)
-            gameNameView = view.findViewById(R.id.gameSpaceGameName)
-            gameIconView = view.findViewById(R.id.gameSpaceGameIcon)
-            currentFpsView = view.findViewById(R.id.gameSpaceCurrentFps)
-            fpsBubbleValueView = view.findViewById(R.id.gameSpaceFpsBubbleValue)
-            fpsHintView = view.findViewById(R.id.gameSpaceFpsHint)
-            targetFpsView = view.findViewById(R.id.gameSpaceTargetFps)
-            statusView = view.findViewById(R.id.gameSpaceStatus)
-            boostButton = view.findViewById(R.id.btnOverlayBoost)
-            bindOverlayControls(view)
-            view
-        }
-
-        gameNameView?.text = appLabel(packageName)
-        gameIconView?.setImageDrawable(appIcon(packageName))
-        val fps = perGamePrefs.getInt(BoostPreferences.fpsKey(packageName), 60).coerceIn(30, 240)
-        boostButton?.text = "Apply $fps FPS request"
-        targetFpsView?.text = "$fps FPS"
-        if (panel?.visibility != View.VISIBLE) {
-            setOverlayStatus("Selected game detected • target request: $fps FPS.")
-        }
-
-        if (root.parent == null) {
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                x = dp(12)
-                y = 0
-            }
-            overlayParams = params
-            try {
-                windowManager?.addView(root, params)
-            } catch (_: RuntimeException) {
-                removeOverlay()
-            }
-        }
-    }
-
-    private fun bindOverlayControls(root: View) {
-        root.findViewById<MaterialButton>(R.id.btnOverlayBoost).setOnClickListener {
-            activeGamePackage?.takeIf { it == selectedPackage }
-                ?.let { applySavedBoost(it, automatic = false) }
-        }
-        root.findViewById<MaterialButton>(R.id.btnOverlayCollapse).setOnClickListener {
-            setPanelExpanded(false)
-        }
-        root.findViewById<View>(R.id.btnGameSpaceBubble).setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    val params = overlayParams
-                    if (params != null) {
-                        dragStartX = event.rawX
-                        dragStartY = event.rawY
-                        dragOriginX = params.x
-                        dragOriginY = params.y
-                        didDrag = false
-                    }
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val params = overlayParams
-                    if (params != null) {
-                        val dx = event.rawX - dragStartX
-                        val dy = event.rawY - dragStartY
-                        if (abs(dx) > dp(5) || abs(dy) > dp(5)) didDrag = true
-                        if (didDrag) {
-                            val root = overlayRoot
-                            val displayWidth = resources.displayMetrics.widthPixels
-                            val displayHeight = resources.displayMetrics.heightPixels
-                            val viewWidth = root?.width?.takeIf { it > 0 } ?: dp(76)
-                            val viewHeight = root?.height?.takeIf { it > 0 } ?: dp(68)
-                            params.x = (dragOriginX - dx.toInt())
-                                .coerceIn(0, (displayWidth - viewWidth).coerceAtLeast(0))
-                            val maxCenterOffset = ((displayHeight - viewHeight) / 2).coerceAtLeast(0)
-                            params.y = (dragOriginY + dy.toInt()).coerceIn(-maxCenterOffset, maxCenterOffset)
-                            try {
-                                if (root != null) windowManager?.updateViewLayout(root, params)
-                            } catch (_: Throwable) {
-                            }
-                        }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!didDrag) setPanelExpanded(!isExpanded)
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> true
-                else -> true
-            }
-        }
-    }
-
-    private fun setPanelExpanded(expanded: Boolean) {
-        isExpanded = expanded
-        panel?.visibility = if (expanded) View.VISIBLE else View.GONE
-        overlayRoot?.animate()?.cancel()
-        overlayRoot?.alpha = if (expanded) 0.92f else 1f
-        overlayRoot?.animate()?.alpha(1f)?.setDuration(160L)?.start()
-        val root = overlayRoot
-        val params = overlayParams
-        if (root != null && params != null && root.parent != null) {
-            try {
-                windowManager?.updateViewLayout(root, params)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun removeOverlay() {
-        val root = overlayRoot
+    private fun updateNotification(active: Boolean) {
         try {
-            if (root != null && root.parent != null) windowManager?.removeView(root)
+            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildNotification(active))
         } catch (_: Throwable) {
         }
-        overlayRoot = null
-        overlayParams = null
-        panel = null
-        gameNameView = null
-        gameIconView = null
-        currentFpsView = null
-        fpsBubbleValueView = null
-        fpsHintView = null
-        targetFpsView = null
-        statusView = null
-        boostButton = null
-        isExpanded = false
-    }
-
-    private fun applySavedBoost(packageName: String, automatic: Boolean) {
-        if (packageName.isBlank() ||
-            packageName != selectedPackage ||
-            packageName != gameSpacePrefs.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null)
-        ) return
-
-        val fps = perGamePrefs.getInt(BoostPreferences.fpsKey(packageName), 60).coerceIn(30, 240)
-        val scale = perGamePrefs.getString(BoostPreferences.scaleKey(packageName), "disable") ?: "disable"
-        val priority = gameSpacePrefs.getBoolean(BoostPreferences.KEY_PERFORMANCE_PRIORITY, true)
-        targetFpsView?.text = "$fps FPS"
-        boostButton?.text = "Apply $fps FPS request"
-        setOverlayStatus(if (automatic) "Applying saved $fps FPS request…" else "Applying $fps FPS request…")
-
-        Thread {
-            val result = try {
-                when {
-                    gameSpacePrefs.getString(BoostPreferences.KEY_SELECTED_PACKAGE, null) != packageName ->
-                        ShResult(false, "Request cancelled because the selected game changed.")
-                    !Shizuku.pingBinder() ->
-                        ShResult(false, "Shizuku is not running. Start it, then open the booster to retry.")
-                    Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
-                        ShResult(false, "Grant Shizuku permission in Game FPS Booster, then retry.")
-                    else -> GameModeController.apply(
-                        packageName,
-                        Mode.SHIZUKU,
-                        fps,
-                        scale,
-                        priority
-                    ) ?: ShResult(false, "Android Game Mode requests need Android 12 or newer.")
-                }
-            } catch (error: Throwable) {
-                ShResult(false, "Game Space request failed: ${error.message ?: error.javaClass.simpleName}")
-            }
-            mainHandler.post {
-                if (activeGamePackage != packageName || selectedPackage != packageName) return@post
-                val message = if (result.ok) {
-                    "ADB shell request accepted for this game • $fps FPS target. Actual FPS is shown above when available."
-                } else {
-                    result.out.lineSequence().firstOrNull().orEmpty().take(150)
-                }
-                statusView?.text = message
-            }
-        }.start()
-    }
-
-    private fun readSelectedGameFps(packageName: String): Pair<Int?, String> = try {
-        when {
-            !Shizuku.pingBinder() -> null to "FPS unavailable • start Shizuku to read frame data."
-            Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
-                null to "FPS unavailable • grant Shizuku permission in Game FPS Booster."
-            else -> {
-                val fps = SurfaceFlingerFpsMonitor.readFps(packageName, Mode.SHIZUKU)
-                if (fps == null) {
-                    null to "No fresh SurfaceFlinger frame data exposed for this game."
-                } else {
-                    fps to "Live estimate • read-only ADB shell / SurfaceFlinger"
-                }
-            }
-        }
-    } catch (_: Throwable) {
-        null to "FPS telemetry is unavailable on this device."
-    }
-
-    private fun renderFps(fps: Int?, hint: String) {
-        val value = fps?.toString() ?: "—"
-        currentFpsView?.text = value
-        fpsBubbleValueView?.text = value
-        fpsHintView?.text = hint
-        overlayRoot?.findViewById<View>(R.id.btnGameSpaceBubble)?.contentDescription =
-            if (fps == null) "Live FPS unavailable. Open Game Space controls."
-            else "Live FPS $fps. Open Game Space controls."
-    }
-
-    private fun setOverlayStatus(message: String) {
-        mainHandler.post { statusView?.text = message }
     }
 
     private fun appLabel(packageName: String): String = try {
         packageManager.getApplicationInfo(packageName, 0).loadLabel(packageManager).toString()
     } catch (_: Throwable) {
-        packageName
+        packageName.substringAfterLast('.').ifBlank { packageName }
     }
 
     private fun appIcon(packageName: String) = try {
@@ -506,6 +807,4 @@ class GameSpaceService : Service() {
     } catch (_: Throwable) {
         getDrawable(android.R.drawable.sym_def_app_icon)
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

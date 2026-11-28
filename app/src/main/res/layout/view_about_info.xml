@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout style="@style/SectionCard" android:layout_marginTop="0dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.1"
+            android:text="WHAT IT DOES"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorPrimary" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="4dp"
+            android:text="• Saves one boost plan per game: FPS target, resolution scale, and optional extras.\n• Sends cmd game requests addressed to the selected package only, through Shizuku's ADB shell.\n• Floats a draggable bubble that shows the selected game's measured FPS from SurfaceFlinger.\n• Tapping the bubble opens CPU, RAM, temperature, thermal and frame-time telemetry.\n• Restores Do Not Disturb, Private DNS and any frozen app when the session ends.\n• Logs every command on-device so you can audit exactly what was run."
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/SectionCard">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.1"
+            android:text="HONEST LIMITS"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorPrimary" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="4dp"
+            android:text="FPS targets are requests. The game's own cap, the panel refresh rate, the vendor's Game Mode support, and thermal conditions decide the result. This app never disables thermal protection, never edits other apps' protected data, and never applies a tweak to a package you did not select."
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/SectionCard">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.1"
+            android:text="CREDITS"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorPrimary" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="4dp"
+            android:text="Built on the ideas of two open-source boosters:\n• Horizon-25/Game-Booster (MIT) — tiered background-app handling and per-session system tweaks.\n• catsmoker/catsmoker-app (CC BY-NC-SA 4.0) — read-only SurfaceFlinger telemetry and draggable HUD positioning.\n\nRebranded and improved from HomuHomu833/RbxFPS (MIT). Game Booster, Catsmoker, Roblox and Mobile Legends are not affiliated with this project."
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/SectionCard">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.1"
+            android:text="PRIVACY"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorPrimary" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="4dp"
+            android:text="Everything stays on this device. Usage Access is used locally to tell when the selected game is in front. Command logs, plans and the HUD position live in app-private storage and are never uploaded."
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+</LinearLayout>
