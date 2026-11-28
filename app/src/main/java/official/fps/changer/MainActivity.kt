@@ -204,6 +204,7 @@ class MainActivity : AppCompatActivity() {
             gameSpacePreferences.getBoolean(BoostPreferences.KEY_PERFORMANCE_PRIORITY, true)
 
         Shizuku.addRequestPermissionResultListener(permListener)
+        PrivilegedShell.detectRoot { mainHandler.post { updateShellUi() } }
         loadSelectedPlanIntoUi()
         updateSelectedGameUi()
         updateGameSpaceUi()
@@ -636,6 +637,18 @@ class MainActivity : AppCompatActivity() {
         }
         saveCurrentPlan()
         val plan = BoostPlanStore.load(gamePreferences, target.packageName)
+        if (!PrivilegedShell.shizukuReady() && !PrivilegedShell.rootReady()) {
+            val binderAlive = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+            if (binderAlive) {
+                // The permission prompt is the actual blocker: ask for it now so the user does
+                // not have to hunt for the Grant button.
+                requestShizukuOrExplain()
+                log("Approve Shizuku's prompt, then tap Boost & Play again.")
+            } else {
+                log("Start Shizuku first (Wireless ADB or root), then tap Boost & Play again.")
+            }
+            return
+        }
         setBusy(true)
         clearSteps()
         log("Boosting ${target.name} • ${plan.fps} FPS • ${SCALE_LABELS[plan.scale] ?: "100%"}")

@@ -1,6 +1,7 @@
 package official.fps.changer
 
 import android.content.pm.PackageManager
+import android.os.Looper
 import com.topjohnwu.superuser.Shell
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuRemoteProcess
@@ -61,8 +62,8 @@ object PrivilegedShell {
      * True when a root shell is available.
      *
      * `Shell.getShell()` blocks while libsu starts (or fails to start) a root process, so the
-     * answer is cached and only ever computed on the worker thread via [detectRoot]. Callers
-     * on the main thread read the cached value and never block.
+     * answer is cached and only ever computed on a worker thread via [detectRoot]. Callers on
+     * the main thread read the cached value and never block.
      */
     fun rootReady(): Boolean = cachedRoot == true
 
@@ -79,12 +80,31 @@ object PrivilegedShell {
         }
     }
 
-    /** Which transport a request should use right now. */
-    fun transport(prefer: Transport = Transport.SHIZUKU): Transport = when {
-        prefer == Transport.ROOT && rootReady() -> Transport.ROOT
-        shizukuReady() -> Transport.SHIZUKU
-        rootReady() -> Transport.ROOT
-        else -> Transport.NONE
+    /**
+     * Which transport a request should use right now.
+     *
+     * Root is probed synchronously only when this is called off the main thread (every caller
+     * that matters is a worker). On the main thread the cached answer is used, because libsu's
+     * `getShell()` blocks while it starts a root process.
+     */
+    fun transport(prefer: Transport = Transport.SHIZUKU): Transport {
+        if (prefer == Transport.ROOT && rootAvailable()) return Transport.ROOT
+        if (shizukuReady()) return Transport.SHIZUKU
+        if (rootAvailable()) return Transport.ROOT
+        return Transport.NONE
+    }
+
+    /** Cached answer, probed here when it is safe to do so. */
+    private fun rootAvailable(): Boolean {
+        cachedRoot?.let { return it }
+        val thread = Looper.myLooper()
+        if (thread != null && thread == Looper.getMainLooper()) return false
+        return try {
+            Shell.getShell().isRoot.also { cachedRoot = it }
+        } catch (_: Throwable) {
+            cachedRoot = false
+            false
+        }
     }
 
     /** Runs [cmd] and reports on the worker thread. */
