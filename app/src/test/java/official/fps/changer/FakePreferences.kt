@@ -10,7 +10,7 @@ import android.content.SharedPreferences
  */
 class FakePreferences : SharedPreferences {
     private val values = mutableMapOf<String, Any?>()
-    private val listeners = mutableSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
+    private val listeners = mutableSetOf<SharedPreferences.OnSharedPreferenceChangeListener?>()
 
     override fun getAll(): MutableMap<String, *> = HashMap(values)
 
@@ -37,7 +37,7 @@ class FakePreferences : SharedPreferences {
     override fun registerOnSharedPreferenceChangeListener(
         listener: SharedPreferences.OnSharedPreferenceChangeListener?
     ) {
-        if (listener != null) listeners += listener
+        listeners += listener
     }
 
     override fun unregisterOnSharedPreferenceChangeListener(
