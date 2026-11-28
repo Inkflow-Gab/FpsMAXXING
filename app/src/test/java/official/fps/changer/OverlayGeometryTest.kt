@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class OverlayGeometryTest {
 
@@ -21,7 +22,7 @@ class OverlayGeometryTest {
         val normal = OverlayGeometry.bubbleSizePx(1.0f, 2.75f)
         val large = OverlayGeometry.bubbleSizePx(1.8f, 2.75f)
         assertTrue(small < normal && normal < large)
-        assertEquals((78 * 2.75f).toInt(), normal, 2)
+        assertEquals((78 * 2.75f).roundToInt(), normal)
     }
 
     @Test

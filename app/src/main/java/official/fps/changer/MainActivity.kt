@@ -419,7 +419,11 @@ class MainActivity : AppCompatActivity() {
             if (!fromUser) return@addOnChangeListener
             homeBubbleSizeValue.text = "${(value * 100).roundToInt()}%"
             gameSpacePreferences.edit().putFloat(BoostPreferences.KEY_OVERLAY_SCALE, value).apply()
-            notifyServiceSelection()
+            // Throttled: dragging the slider changes the value on every pixel, and the service
+            // only needs the last one. An unthrottled startForegroundService per pixel is both
+            // wasteful and slow enough to feel like the slider is stuck.
+            homeBubbleSize.removeCallbacks(hudPreferencePush)
+            homeBubbleSize.postDelayed(hudPreferencePush, 180L)
         }
         switchPassThrough.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, false)
         switchPassThrough.setOnCheckedChangeListener { _, checked ->
@@ -1026,6 +1030,9 @@ class MainActivity : AppCompatActivity() {
         logView.text = CommandLog.render(limit = 40)
         consoleCount.text = "$size ${if (size == 1) "entry" else "entries"}"
     }
+
+    /** Coalesces slider drags into one service notification after the user stops moving. */
+    private val hudPreferencePush = Runnable { notifyServiceSelection() }
 
     private val consoleRefresh = object : Runnable {
         override fun run() {

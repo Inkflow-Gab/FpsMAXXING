@@ -106,8 +106,14 @@ class MainActivityLaunchTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         CommandLog.install(context)
         CommandLog.clear()
-        CommandLog.append(context, "TEST", "com.example.game", "dumpsys SurfaceFlinger --list")
-        assert(CommandLog.read().contains("com.example.game"))
+        CommandLog.add(
+            CommandLog.Level.INFO,
+            "TEST",
+            "dumpsys SurfaceFlinger --list",
+            packageName = "com.example.game",
+            context = context,
+        )
+        assert(CommandLog.read().any { it.packageName == "com.example.game" })
         CommandLog.clear()
     }
 
