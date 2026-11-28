@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -83,9 +83,42 @@ jobs:
                           print("::error title=" + str(case.get("name")) + "::" + msg)
           PY
 
+      - name: Name the APK for a direct download
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$src" "app/build/outputs/apk/debug/FpsMaxxing-debug.apk"
+          ls -lh app/build/outputs/apk/debug/
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
           name: FpsMaxxing-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # A Release gives a plain, public download URL. Actions artifacts need a signed-in
+      # session, so this is the link that actually works when tapped on a phone.
+      - name: Publish debug APK release
+        if: success() && github.ref != 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="build-$(date -u +%Y%m%d-%H%M%S)"
+          name="FPSMAXXING debug build"
+          notes=$(printf 'Automatic debug build from branch `%s` at commit `%s`.\n\n**Commit:** %s\n**Build run:** https://github.com/%s/actions/runs/%s\n\nDebug-signed build. To install: download the APK below, then allow "Install unknown apps" for your browser or file manager if Android asks.' \
+            "${{ github.ref_name }}" "${{ github.sha }}" "${{ github.event.head_commit.message }}" \
+            "${{ github.repository }}" "${{ github.run_id }}")
+          gh release create "$tag" \
+            --target "${{ github.sha }}" \
+            "app/build/outputs/apk/debug/FpsMaxxing-debug.apk#FpsMaxxing-debug.apk" \
+            --repo "${{ github.repository }}" \
+            --title "$name" \
+            --notes "$notes" \
+            --publish \
+            --latest
+          echo "::notice title=Download the APK::https://github.com/${{ github.repository }}/releases/latest"
