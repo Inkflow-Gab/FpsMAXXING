@@ -1,0 +1,76 @@
+name: Build APK
+
+on:
+  push:
+    branches:
+      - arena/d06fccd7-fpsmaxxing
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Setup Gradle 9.6.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.1'
+
+      - name: Build APK
+        shell: bash
+        run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Report Gradle failure details
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"]) / "gradle-build.log"
+          if not log.exists():
+              print("::error title=Gradle build::No Gradle output file was captured")
+              raise SystemExit(0)
+
+          lines = log.read_text(errors="replace").splitlines()
+          markers = [
+              index for index, line in enumerate(lines)
+              if any(token in line for token in ("e: ", " error:", "FAILURE:", "What went wrong:", "Compilation error", "Could not resolve"))
+          ]
+          selected = set()
+          for index in markers:
+              selected.update(range(max(0, index - 2), min(len(lines), index + 4)))
+          if not selected:
+              selected.update(range(max(0, len(lines) - 80), len(lines)))
+          excerpt = [lines[index] for index in sorted(selected)[:80]]
+          for start in range(0, len(excerpt), 8):
+              message = "\n".join(excerpt[start:start + 8])
+              escaped = (message.replace("%", "%25")
+                                .replace("\r", "%0D")
+                                .replace("\n", "%0A")
+                                .replace(":", "%3A")
+                                .replace(",", "%2C"))
+              print(f"::error file=.github/workflows/build.yml,line=1,title=Gradle output::{escaped}")
+          PY
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: GameFPSBooster-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
