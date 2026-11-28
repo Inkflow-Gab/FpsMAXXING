@@ -657,8 +657,17 @@ class MainActivity : AppCompatActivity() {
                 renderCommandLog()
                 updateGameSpaceUi()
                 if (report.anySuccess) {
-                    startHudService()
-                    SessionSupervisor.begin(target.packageName, plan.keepCpuAwake, null)
+                    SessionSupervisor.begin(this, target.packageName, plan.keepCpuAwake, null)
+                    // Bring the floating HUD up with the session so the live FPS is visible the
+                    // moment the game opens, without asking the user to toggle anything twice.
+                    if (!gameSpacePreferences.getBoolean(BoostPreferences.KEY_ENABLED, false) &&
+                        hasOverlayPermission() && hasUsageAccess()
+                    ) {
+                        activateGameSpace()
+                    } else {
+                        startHudService()
+                    }
+                    updateGameSpaceUi()
                 }
                 if (launchAfter) launchTarget(target, plan)
             }

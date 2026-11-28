@@ -72,12 +72,15 @@ object SessionSupervisor {
     }
 
     /** Begins (or refreshes) the session for [packageName]. Must be called on the main thread. */
-    fun begin(packageName: String, keepAwake: Boolean, listener: Listener?) {
+    fun begin(context: Context, packageName: String, keepAwake: Boolean, listener: Listener?) {
         if (!BoostController.isValidPackageName(packageName)) return
+        // A session can start from the activity (Boost & Play) before the HUD service has
+        // ever been created, so the first caller supplies the context.
+        if (this.context == null) this.context = context.applicationContext
         activePackage = packageName
-        this.listener = listener
+        if (listener != null) this.listener = listener
         absentTicks = 0
-        val ctx = context ?: return
+        val ctx = this.context ?: return
         prefs(ctx).edit()
             .putBoolean(BoostPreferences.KEY_SESSION_ACTIVE, true)
             .putString(BoostPreferences.KEY_SESSION_PACKAGE, packageName)

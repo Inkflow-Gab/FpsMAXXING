@@ -325,7 +325,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
                     else "Nothing was accepted by Android\n$summary"
                 )
                 if (finished.anySuccess) {
-                    SessionSupervisor.begin(packageName, plan.keepCpuAwake, this)
+                    SessionSupervisor.begin(this, packageName, plan.keepCpuAwake, this)
                 }
                 restartFpsPoller()
                 updateNotification(SessionSupervisor.isActive())
@@ -715,7 +715,16 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         bubbleUnit?.text = "FPS"
     }
 
+    @Volatile
+    private var lastStatus: String = ""
+
+    /**
+     * Updates the HUD status line. Repeated identical messages (the FPS poll runs every second)
+     * are dropped so the panel does not repaint and the audit log does not fill with noise.
+     */
     private fun setStatus(message: String) {
+        if (message == lastStatus) return
+        lastStatus = message
         mainHandler.post {
             panelStatus?.text = message
             CommandLog.append(this, "HUD", selectedPackage, message)
