@@ -111,14 +111,31 @@ need it (freezing apps), and the root probe runs off the main thread.
 
 ---
 
-## Build
+## Download the APK
 
-GitHub Actions builds a debug APK on every push (`Actions → Build APK`). The artifact is
-`FpsMaxxing-debug-apk`.
+Every green build publishes its APK to **Releases**, which is a plain public link you can
+open on your phone:
+
+**https://github.com/Inkflow-Gab/FpsMAXXING/releases/latest**
+
+Tap `FpsMaxxing-debug.apk` under **Assets**. You can also browse every build at
+[Releases](https://github.com/Inkflow-Gab/FpsMAXXING/releases).
+
+The APK is debug-signed, so Android will ask you to allow *Install unknown apps* for
+whatever app you download it with. It needs Android 8.0+ (API 26) and Shizuku for the
+privileged parts; the floating HUD needs *Display over other apps* and *Usage Access*
+(both prompted from Settings → Floating FPS HUD).
+
+## Build it yourself
+
+`Actions → Build APK → Run workflow` on any branch, or locally:
 
 ```bash
 gradle testDebugUnitTest assembleDebug
 ```
+
+The CI artifact `FpsMaxxing-debug-apk` is attached to each run, but artifact downloads
+require a signed-in GitHub session — use the release link above from a phone.
 
 Unit tests cover the SurfaceFlinger parsers (latency ring + timestats), package-name
 validation, the background-app denylist and per-game plan storage.
