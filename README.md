@@ -38,6 +38,25 @@ Tap the bubble for the full panel:
 The panel has **Boost** (apply this game's plan) and **Restore** (undo it). The bubble is
 draggable and remembers its position. Polling pauses when the screen is off.
 
+### Resize it
+
+The bubble grows from **60% to 180%** of its 78dp base, and everything inside it — the
+number, the FPS caption, the progress bar, the live dot and the corner radius — is derived
+from the current edge, so the number never overflows the circle. Change it in three places:
+
+- the floating panel: **− / + / slider**
+- the app's Home screen: the **Bubble size** slider
+- and it is saved, so it survives a reboot
+
+### Zero touch latency
+
+A `TYPE_APPLICATION_OVERLAY` window normally still receives its own input region, which
+means the first tap near the bubble can land on the bubble instead of the game. Turn on
+**Tap-through bubble** (Home screen, the floating panel, or the notification action) and the
+window adds `FLAG_NOT_TOUCHABLE`, taking it out of input dispatch entirely — every touch
+goes straight to the game. Turn it back off from the notification or the app when you want
+to drag it again.
+
 Bubble → panel → restore flow is designed so the game is never covered by more UI than you
 asked for: the bubble is one tap away from being collapsed again, and the persistent
 notification can hide the HUD without stopping the service.
@@ -56,6 +75,11 @@ notification can hide the HUD without stopping the service.
 | Silence notifications | `settings put global zen_mode 1` |
 | Low-latency DNS | `settings put global private_dns_specifier one.one.one.one` |
 | Keep CPU awake | `PARTIAL_WAKE_LOCK`, held only for the session |
+| Kill menu animations | `window/transition/animator_animation_scale 0` — from Game Booster |
+| Pin the panel's peak rate | `peak_refresh_rate` + `min_refresh_rate` set to this display's max |
+| Stop background Wi-Fi scanning | `wifi_scan_always_enabled 0` |
+| Pre-compile this game | `cmd package compile -m speed -f <pkg>` — this package only |
+| Trim this game's memory | `am send-trim-memory <pkg> RUNNING_LOW` — asks, never kills |
 
 **Every command is addressed to the selected package.** There is no loop over installed
 apps, no wildcard and no empty-argument fallback: a blank or malformed package aborts the
@@ -69,8 +93,13 @@ session ends:
 
 - Do Not Disturb → previous `zen_mode` value
 - Private DNS → previous mode and specifier
+- Animation scales → all three previous values
+- Peak and min refresh rate → previous values (or deleted if they were never set)
+- Background Wi-Fi scanning → previous value
 - Frozen apps → `pm enable --user 0`, attempted on root **and** on the Shizuku shell so an
   app cannot stay disabled just because root went away
+- The Unfreeze/repair deck row does the same thing on demand, over the curated list, so a
+  reinstalled app can still recover a device
 - Game Mode → `cmd game reset` + `cmd game mode standard`
 
 Toggling the HUD off, tapping Restore, or stopping the service from its notification all
@@ -82,6 +111,35 @@ end the session and run the same restore path.
 On top of that, a package is skipped if it is the selected game, this app, a system app,
 Play services, Shizuku, a keyboard, or a launcher. `BackgroundApps.NEVER_STOP` is
 unit-tested to never overlap the kill list.
+
+---
+
+## The ADB command deck
+
+The Booster screen ends with a deck of **~30 tappable commands**, each one the exact ADB
+line it will run, shown in the console with the device's own answer. Five groups:
+
+| Group | What is in it |
+|---|---|
+| Game session | game modes, configs, standard/reset mode, standby buckets, PID + renice |
+| Packages | compile (and dry-run), trim memory, `pm path`, package flags |
+| System tuning | DNS, DND, Wi-Fi scanning, animation scales, peak refresh rate, read-ahead and swappiness (root) |
+| Telemetry | SurfaceFlinger layers and frame stats, `dumpsys gfxinfo`, thermal, CPU load, memory, CPU clusters, device info |
+| Unfreeze / repair | re-enable anything this app froze, list disabled packages |
+
+Buttons are disabled with a reason rather than failing on tap: game-scoped rows say *pick
+game* until a game is selected, root-only rows say *needs root* without root, and everything
+says *needs shell* with no transport at all. No row takes a free-text package name, and the
+only loop in the whole deck is the repair pass over the curated freeze list.
+
+---
+
+## The console
+
+Every privileged step is recorded as a structured entry — level, tag, package, the exact
+command, and the shell's output — in a 250-entry ring. The Booster screen renders the newest
+40 live, the **Full console** button opens the whole thing, and **Share** exports it with the
+scope printed on every line so a bug report can prove which package a command was aimed at.
 
 ---
 
@@ -113,13 +171,17 @@ need it (freezing apps), and the root probe runs off the main thread.
 
 ## Download the APK
 
-Every green build publishes its APK to **Releases**, which is a plain public link you can
+A release is cut on purpose, not on every push: run **Actions → Build APK → Run workflow**
+with *Publish a public release* ticked. The released APK lives at a plain public link you can
 open on your phone:
 
 **https://github.com/Inkflow-Gab/FpsMAXXING/releases/latest**
 
 Tap `FpsMaxxing-debug.apk` under **Assets**. You can also browse every build at
 [Releases](https://github.com/Inkflow-Gab/FpsMAXXING/releases).
+
+A normal push still builds, tests and uploads the APK artifact to that run — it just does not
+become the public download, so a work-in-progress commit never replaces the link above.
 
 The APK is debug-signed, so Android will ask you to allow *Install unknown apps* for
 whatever app you download it with. It needs Android 8.0+ (API 26) and Shizuku for the
@@ -138,7 +200,10 @@ The CI artifact `FpsMaxxing-debug-apk` is attached to each run, but artifact dow
 require a signed-in GitHub session — use the release link above from a phone.
 
 Unit tests cover the SurfaceFlinger parsers (latency ring + timestats), package-name
-validation, the background-app denylist and per-game plan storage.
+validation (including injection attempts), the background-app denylist, per-game plan
+storage, the HUD geometry at every scale, the command deck's scoping rules, and Robolectric
+runs of every Activity and Service entry point — including the service actions, activity
+recreation and the overlay windows inflating outside an Activity.
 
 ## Credits
 

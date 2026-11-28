@@ -71,4 +71,29 @@ class OverlayGeometryTest {
             assertTrue(abs(type.valueSp / type.unitSp) > 1f)
         }
     }
+
+    /**
+     * The + button adds one step to the *stored* value. Because clampScale snaps, ten taps up
+     * from 0.6 land on exactly 1.6 rather than a value a few ULPs off, which is what used to
+     * make the Material Slider throw when it was handed the result.
+     */
+    @Test
+    fun repeatedStepsLandExactlyOnTheGrid() {
+        var scale = 0.6f
+        repeat(10) { scale = OverlayGeometry.clampScale(scale + OverlayGeometry.SCALE_STEP) }
+        assertEquals(1.6f, scale, 0.0001f)
+        repeat(20) { scale = OverlayGeometry.clampScale(scale + OverlayGeometry.SCALE_STEP) }
+        assertEquals(OverlayGeometry.MAX_SCALE, scale, 0.0001f)
+        repeat(30) { scale = OverlayGeometry.clampScale(scale - OverlayGeometry.SCALE_STEP) }
+        assertEquals(OverlayGeometry.MIN_SCALE, scale, 0.0001f)
+    }
+
+    @Test
+    fun clampedScaleIsAlwaysOnTheSliderGrid() {
+        for (raw in listOf(0.6f, 0.63f, 0.777f, 1.234f, 1.799f, 1.8f, 99f, -99f)) {
+            val scale = OverlayGeometry.clampScale(raw)
+            val steps = scale / OverlayGeometry.SCALE_STEP
+            assertTrue("$raw -> $scale is off grid", abs(steps - steps.toInt()) < 0.001f)
+        }
+    }
 }

@@ -34,10 +34,11 @@ object BoostPreferences {
     const val OVERLAY_SCALE_MAX = 1.8f
     const val OVERLAY_SCALE_DEFAULT = 1.0f
 
+    /** Whether the bubble takes touch at all. The geometry lives in OverlayGeometry. */
+    const val KEY_OVERLAY_PASSTHROUGH = "overlay_passthrough"
+
     /** HUD opacity (alpha of the whole bubble), 0.35 to 1.0. */
     const val KEY_OVERLAY_ALPHA = "overlay_alpha"
-    const val KEY_OVERLAY_PASSTHROUGH = "overlay_passthrough"
-    const val OVERLAY_SCALE_STEP = 0.1f
     const val OVERLAY_ALPHA_DEFAULT = 1.0f
 
     /** Session bookkeeping so system-wide tweaks can always be restored. */

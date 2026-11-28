@@ -25,8 +25,21 @@ object OverlayGeometry {
         fun clampY(y: Int): Int = y.coerceIn(0, maxY)
     }
 
-    fun clampScale(scale: Float): Float =
-        if (scale.isNaN()) DEFAULT_SCALE else scale.coerceIn(MIN_SCALE, MAX_SCALE)
+    /** The slider's step; the scale is always a multiple of it. */
+    const val SCALE_STEP = 0.1f
+
+    /**
+     * Clamps to the supported range and snaps to [SCALE_STEP].
+     *
+     * Snapping matters twice over: `Material Slider` throws if it is handed a value that is not
+     * a multiple of its step, and repeated +/- would otherwise drift (0.7f is not exact in
+     * binary, so ten taps of +0.1 do not reliably land on 1.0f).
+     */
+    fun clampScale(scale: Float): Float {
+        if (scale.isNaN()) return DEFAULT_SCALE
+        val snapped = (scale / SCALE_STEP).roundToInt() * SCALE_STEP
+        return snapped.coerceIn(MIN_SCALE, MAX_SCALE)
+    }
 
     fun bubbleSizePx(scale: Float, density: Float): Int =
         (BASE_BUBBLE_DP * clampScale(scale) * density).roundToInt()

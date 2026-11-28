@@ -647,11 +647,13 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             text = "${(overlayScale * 100).roundToInt()}%"
         }
         view.findViewById<View>(R.id.hudSizeUp).setOnClickListener {
-            applyScale(overlayScale + BoostPreferences.OVERLAY_SCALE_STEP, persist = true)
+            // clampScale snaps, so ten taps land on exactly 1.0 and the slider never gets a
+            // value that is off its step grid.
+            applyScale(overlayScale + OverlayGeometry.SCALE_STEP, persist = true)
             sizeSlider?.value = OverlayGeometry.clampScale(overlayScale)
         }
         view.findViewById<View>(R.id.hudSizeDown).setOnClickListener {
-            applyScale(overlayScale - BoostPreferences.OVERLAY_SCALE_STEP, persist = true)
+            applyScale(overlayScale - OverlayGeometry.SCALE_STEP, persist = true)
             sizeSlider?.value = OverlayGeometry.clampScale(overlayScale)
         }
 
