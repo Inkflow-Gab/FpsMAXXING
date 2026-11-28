@@ -119,6 +119,5 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "$name" \
             --notes "$notes" \
-            --publish \
             --latest
           echo "::notice title=Download the APK::https://github.com/${{ github.repository }}/releases/latest"
