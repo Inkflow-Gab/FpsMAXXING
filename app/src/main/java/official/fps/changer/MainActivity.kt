@@ -558,7 +558,7 @@ class MainActivity : AppCompatActivity() {
         syncingUi = true
         val plan = BoostPlanStore.load(gamePreferences, selectedTarget.packageName)
         val index = BoostPlan.FPS_VALUES.indexOf(plan.fps).takeIf { it >= 0 } ?: 1
-        fpsSlider.value = index.coerceIn(0f, (BoostPlan.FPS_VALUES.size - 1).toFloat())
+        fpsSlider.value = index.coerceIn(0, BoostPlan.FPS_VALUES.size - 1).toFloat()
         fpsSelectionLabel.text = "Target ${plan.fps} FPS"
         scaleToggle.check(
             when (plan.scale) {

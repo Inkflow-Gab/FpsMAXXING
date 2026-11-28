@@ -100,7 +100,7 @@ object SurfaceFlingerFpsMonitor {
                 COMMAND_TIMEOUT_SECONDS
             )
             if (!dump.ok) continue
-            parseLatencyDump(dump.stdout, packageName)?.let { return Reading(it, Source.LATENCY) }
+            parseLatencyDump(dump.stdout)?.let { return Reading(it, Source.LATENCY) }
         }
         return null
     }

@@ -117,22 +117,26 @@ object PrivilegedShell {
     }
 
     private fun runShizuku(cmd: String, timeoutSec: Long): Result {
+        // Shizuku 13 exposes newProcess as a private static helper on the client side (the public
+        // surface is a user-service bind). Reflection is the documented workaround and is stable
+        // across 13.x; if a future release moves it, the failure is reported instead of crashing.
         val process: Process = try {
-            Shizuku.newProcess(arrayOf("sh", "-c", cmd), null, null)
-        } catch (_: NoSuchMethodError) {
-            // Very old Shizuku libraries only expose the reflective helper.
-            try {
-                val method = Shizuku::class.java.getDeclaredMethod(
-                    "newProcess",
-                    Array<String>::class.java,
-                    Array<String>::class.java,
-                    String::class.java
-                )
-                method.isAccessible = true
-                method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
-            } catch (t: Throwable) {
-                return Result(Kind.ERROR, -1, "", "This Shizuku version cannot start a shell: ${t.message}")
-            }
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            method.isAccessible = true
+            method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        } catch (t: Throwable) {
+            return Result(
+                Kind.ERROR,
+                -1,
+                "",
+                "This Shizuku build cannot start a shell (${t.javaClass.simpleName}). " +
+                    "Update Shizuku, then reopen FPSMAXXING."
+            )
         }
 
         val stdout = StringBuilder()

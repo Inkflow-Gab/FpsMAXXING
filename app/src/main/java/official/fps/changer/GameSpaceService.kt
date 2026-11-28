@@ -653,11 +653,12 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             lastFps != null -> View.VISIBLE
             else -> View.INVISIBLE
         }
+        val measured = lastFps
         if (panelFps != null) {
             val color = when {
-                lastFps == null -> ContextCompat.getColor(this, R.color.hud_muted)
-                lastFps >= hz * 0.9 -> ContextCompat.getColor(this, R.color.hud_good)
-                lastFps >= hz * 0.6 -> ContextCompat.getColor(this, R.color.hud_warm)
+                measured == null -> ContextCompat.getColor(this, R.color.hud_muted)
+                measured >= hz * 0.9 -> ContextCompat.getColor(this, R.color.hud_good)
+                measured >= hz * 0.6 -> ContextCompat.getColor(this, R.color.hud_warm)
                 else -> ContextCompat.getColor(this, R.color.hud_hot)
             }
             panelFps?.setTextColor(color)

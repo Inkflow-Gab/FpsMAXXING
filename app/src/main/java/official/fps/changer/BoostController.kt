@@ -136,7 +136,7 @@ object BoostController {
 
         // ── 3. Keep the game at the front of App Standby (package-scoped) ─────────
         if (plan.prioritizeGame) {
-            val standby = shell("am set-standby-bucket $quotedOr(packageName) active")
+            val standby = shell("am set-standby-bucket ${shellQuote(packageName)} active")
             record(
                 Step(
                     "App Standby • Active",
@@ -350,8 +350,6 @@ object BoostController {
     } catch (_: Throwable) {
         false
     }
-
-    private fun quotedOr(pkg: String) = if (isValidPackageName(pkg)) pkg else "'$pkg'"
 
     fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
