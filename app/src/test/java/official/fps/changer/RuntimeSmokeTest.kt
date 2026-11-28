@@ -114,7 +114,7 @@ class RuntimeSmokeTest {
     fun activityWithoutOverlayPermissionDoesNotTryToShowTheHud() {
         ShadowSettings.setCanDrawOverlays(false)
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
-            controller.get().onResume()
+            controller.pause().resume()
             ShadowLooper.idleMainLooper()
             assert(!controller.get().isFinishing)
         }
