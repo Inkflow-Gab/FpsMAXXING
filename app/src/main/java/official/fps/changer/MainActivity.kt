@@ -260,28 +260,23 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Discover only installed, user-visible launchable games. Other user
-        // apps and system apps are intentionally not offered in the chooser.
+        // Discover installed, user-visible launcher apps whose Android app
+        // category is GAME. Ordinary user apps and all system apps are excluded.
         try {
-            val gameQueries = listOf(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_GAME)
-            )
-            for (query in gameQueries) {
-                for (resolveInfo in packageManager.queryIntentActivities(query, 0)) {
-                    val appInfo = resolveInfo.activityInfo?.applicationInfo ?: continue
-                    val pkg = appInfo.packageName ?: continue
-                    if (pkg == packageName || pkg in targets || isSystemApp(appInfo)) continue
-                    if (appInfo.category != ApplicationInfo.CATEGORY_GAME) continue
-                    val name = appInfo.loadLabel(packageManager)?.toString()?.trim().orEmpty()
-                    if (name.isEmpty()) continue
-                    targets[pkg] = GameTarget(
-                        name = name,
-                        packageName = pkg,
-                        kind = GameKind.OTHER,
-                        icon = try { appInfo.loadIcon(packageManager) } catch (_: Throwable) { null }
-                    )
-                }
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (resolveInfo in packageManager.queryIntentActivities(launcherIntent, 0)) {
+                val appInfo = resolveInfo.activityInfo?.applicationInfo ?: continue
+                val pkg = appInfo.packageName ?: continue
+                if (pkg == packageName || pkg in targets || isSystemApp(appInfo)) continue
+                if (appInfo.category != ApplicationInfo.CATEGORY_GAME) continue
+                val name = appInfo.loadLabel(packageManager)?.toString()?.trim().orEmpty()
+                if (name.isEmpty()) continue
+                targets[pkg] = GameTarget(
+                    name = name,
+                    packageName = pkg,
+                    kind = GameKind.OTHER,
+                    icon = try { appInfo.loadIcon(packageManager) } catch (_: Throwable) { null }
+                )
             }
         } catch (_: Throwable) {
             // The known profiles above still work if package visibility is restricted.
