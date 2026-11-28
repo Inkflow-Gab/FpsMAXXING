@@ -3,6 +3,7 @@ package official.fps.changer
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -36,6 +37,7 @@ class RuntimeSmokeTest {
             GameSpaceService.ACTION_RESTORE,
             GameSpaceService.ACTION_HIDE_OVERLAY,
             GameSpaceService.ACTION_ENABLE_OVERLAY,
+            GameSpaceService.ACTION_TOGGLE_PASSTHROUGH,
         )
         for (action in actions) {
             val controller = Robolectric.buildService(GameSpaceService::class.java)
@@ -118,5 +120,76 @@ class RuntimeSmokeTest {
             ShadowLooper.idleMainLooper()
             assert(!controller.get().isFinishing)
         }
+    }
+
+    /**
+     * The bubble must survive being resized, including at both ends of the range and when the
+     * stored value is nonsense. Before this, a resize rebuilt nothing and the number could
+     * overflow the circle.
+     */
+    @Test
+    fun bubbleResizeSurvivesEveryScale() {
+        grantOverlay()
+        val prefs = context.getSharedPreferences(BoostPreferences.GAME_SPACE_STORE, Context.MODE_PRIVATE)
+        for (scale in listOf(0.6f, 0.9f, 1.0f, 1.4f, 1.8f, 5f, -2f, Float.NaN)) {
+            prefs.edit().putFloat(BoostPreferences.KEY_OVERLAY_SCALE, scale).apply()
+            val controller = Robolectric.buildService(GameSpaceService::class.java)
+            controller.create()
+            controller.get().onStartCommand(Intent(GameSpaceService.ACTION_ENABLE_OVERLAY), 0, 1)
+            ShadowLooper.idleMainLooper()
+            controller.get().onStartCommand(Intent(GameSpaceService.ACTION_SYNC_SELECTION), 0, 1)
+            ShadowLooper.idleMainLooper()
+            controller.destroy()
+            ShadowLooper.idleMainLooper()
+        }
+        prefs.edit().putFloat(BoostPreferences.KEY_OVERLAY_SCALE, 1f).apply()
+        ShadowSettings.setCanDrawOverlays(false)
+    }
+
+    /** Tap-through is the "zero touch latency" mode; flipping it must rebuild, not crash. */
+    @Test
+    fun passThroughToggleRebuildsTheBubble() {
+        grantOverlay()
+        val prefs = context.getSharedPreferences(BoostPreferences.GAME_SPACE_STORE, Context.MODE_PRIVATE)
+        val controller = Robolectric.buildService(GameSpaceService::class.java)
+        controller.create()
+        val service = controller.get()
+        service.onStartCommand(Intent(GameSpaceService.ACTION_ENABLE_OVERLAY), 0, 1)
+        ShadowLooper.idleMainLooper()
+        repeat(4) {
+            service.onStartCommand(Intent(GameSpaceService.ACTION_TOGGLE_PASSTHROUGH), 0, 1)
+            ShadowLooper.idleMainLooper()
+        }
+        assertEquals(false, prefs.getBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, false))
+        controller.destroy()
+        ShadowLooper.idleMainLooper()
+        ShadowSettings.setCanDrawOverlays(false)
+    }
+
+    /** Every new boost stage has to round-trip through the per-game store. */
+    @Test
+    fun newBoostStagesRoundTrip() {
+        val prefs = context.getSharedPreferences(BoostPreferences.PER_GAME_STORE, Context.MODE_PRIVATE)
+        val pkg = "com.example.game"
+        val plan = BoostPlan(
+            fps = 120,
+            scale = "0.8",
+            disableAnimations = true,
+            maxRefreshRate = true,
+            disableWifiScan = true,
+            compileGame = true,
+            trimGameMemory = true,
+        )
+        BoostPlanStore.save(prefs, pkg, plan)
+        val loaded = BoostPlanStore.load(prefs, pkg)
+        assertEquals(true, loaded.disableAnimations)
+        assertEquals(true, loaded.maxRefreshRate)
+        assertEquals(true, loaded.disableWifiScan)
+        assertEquals(true, loaded.compileGame)
+        assertEquals(true, loaded.trimGameMemory)
+        // Defaults must stay off so an existing install is not silently changed.
+        val untouched = BoostPlanStore.load(prefs, "com.example.other")
+        assertEquals(false, untouched.disableAnimations)
+        assertEquals(false, untouched.compileGame)
     }
 }

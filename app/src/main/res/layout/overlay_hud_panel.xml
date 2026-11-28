@@ -330,6 +330,75 @@
                 </LinearLayout>
             </GridLayout>
 
+            <!-- Bubble size = -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.08"
+                    android:text="BUBBLE SIZE"
+                    android:textColor="#8FA79B"
+                    android:textSize="9sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/hudSizeDown"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:contentDescription="Make the bubble smaller"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="−"
+                    android:textColor="#B9C7BF"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/hudSizeValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:minWidth="42dp"
+                    android:gravity="center"
+                    android:text="100%"
+                    android:textColor="#E9F7F0"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/hudSizeUp"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:contentDescription="Make the bubble bigger"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="+"
+                    android:textColor="#B9C7BF"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/hudSizeSlider"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:contentDescription="Bubble size"
+                android:stepSize="0.1"
+                android:value="1.0"
+                android:valueFrom="0.6"
+                android:valueTo="1.8"
+                app:labelBehavior="gone"
+                app:thumbColor="#4DE1A0"
+                app:trackColorActive="#4DE1A0"
+                app:trackColorInactive="#2E3942"
+                app:trackHeight="3dp" />
+
             <TextView
                 android:id="@+id/hudStatus"
                 android:layout_width="match_parent"

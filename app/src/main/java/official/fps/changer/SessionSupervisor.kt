@@ -147,11 +147,12 @@ object SessionSupervisor {
                 .remove(BoostPreferences.KEY_SESSION_SAVED_DNS_SPECIFIER)
                 .remove(BoostPreferences.KEY_SESSION_STOPPED_APPS)
                 .apply()
-            CommandLog.append(
-                context,
+            CommandLog.add(
+                CommandLog.Level.INFO,
                 "SESSION",
+                "Session ended; game mode reset, DND/DNS restored, frozen apps re-enabled",
                 pkg,
-                "Session ended; game mode reset, DND/DNS restored, frozen apps re-enabled."
+                context = context,
             )
             Handler(Looper.getMainLooper()).post {
                 listener?.onSessionChanged(pkg, false)

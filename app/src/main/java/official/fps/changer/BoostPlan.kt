@@ -28,6 +28,16 @@ data class BoostPlan(
     val keepCpuAwake: Boolean = false,
     /** Raise the selected game's process priority with `renice` (root/ADB where allowed). */
     val prioritizeGame: Boolean = false,
+    /** Zero the animation scales for snappier menus; restored afterwards. From Game Booster. */
+    val disableAnimations: Boolean = false,
+    /** Ask Android to hold the panel at its peak rate; vendor-may-ignore, always restored. */
+    val maxRefreshRate: Boolean = false,
+    /** Background Wi-Fi scanning off — fewer wakeups. From Game Booster. */
+    val disableWifiScan: Boolean = false,
+    /** AOT-compile the selected game only (`cmd package compile -m speed -f <pkg>`). */
+    val compileGame: Boolean = false,
+    /** Trim the selected game's background memory once. From Catsmoker's cleaner. */
+    val trimGameMemory: Boolean = false,
 ) {
     companion object {
         const val SCALE_OFF = "disable"
@@ -50,6 +60,11 @@ object BoostPlanStore {
     private const val FIELD_DNS = "dns"
     private const val FIELD_WAKE_LOCK = "wake_lock"
     private const val FIELD_PRIORITIZE = "prioritize"
+    private const val FIELD_ANIMATIONS = "animations"
+    private const val FIELD_REFRESH = "refresh"
+    private const val FIELD_WIFI_SCAN = "wifi_scan"
+    private const val FIELD_COMPILE = "compile"
+    private const val FIELD_TRIM = "trim"
 
     fun load(prefs: SharedPreferences, packageName: String): BoostPlan {
         if (packageName.isBlank()) return BoostPlan.DEFAULT
@@ -74,6 +89,11 @@ object BoostPlanStore {
             cloudflareDns = prefs.getBoolean(key(FIELD_DNS), fallback.cloudflareDns),
             keepCpuAwake = prefs.getBoolean(key(FIELD_WAKE_LOCK), fallback.keepCpuAwake),
             prioritizeGame = prefs.getBoolean(key(FIELD_PRIORITIZE), fallback.prioritizeGame),
+            disableAnimations = prefs.getBoolean(key(FIELD_ANIMATIONS), fallback.disableAnimations),
+            maxRefreshRate = prefs.getBoolean(key(FIELD_REFRESH), fallback.maxRefreshRate),
+            disableWifiScan = prefs.getBoolean(key(FIELD_WIFI_SCAN), fallback.disableWifiScan),
+            compileGame = prefs.getBoolean(key(FIELD_COMPILE), fallback.compileGame),
+            trimGameMemory = prefs.getBoolean(key(FIELD_TRIM), fallback.trimGameMemory),
         )
     }
 
@@ -93,6 +113,11 @@ object BoostPlanStore {
             .putBoolean(BoostPreferences.planKey(packageName, FIELD_DNS), plan.cloudflareDns)
             .putBoolean(BoostPreferences.planKey(packageName, FIELD_WAKE_LOCK), plan.keepCpuAwake)
             .putBoolean(BoostPreferences.planKey(packageName, FIELD_PRIORITIZE), plan.prioritizeGame)
+            .putBoolean(BoostPreferences.planKey(packageName, FIELD_ANIMATIONS), plan.disableAnimations)
+            .putBoolean(BoostPreferences.planKey(packageName, FIELD_REFRESH), plan.maxRefreshRate)
+            .putBoolean(BoostPreferences.planKey(packageName, FIELD_WIFI_SCAN), plan.disableWifiScan)
+            .putBoolean(BoostPreferences.planKey(packageName, FIELD_COMPILE), plan.compileGame)
+            .putBoolean(BoostPreferences.planKey(packageName, FIELD_TRIM), plan.trimGameMemory)
             .apply()
     }
 
@@ -104,7 +129,8 @@ object BoostPlanStore {
         for (field in listOf(
             FIELD_FPS, FIELD_SCALE, FIELD_GAME_MODE, FIELD_PREFER_PERFORMANCE, FIELD_DND,
             FIELD_STOP_BACKGROUND, FIELD_FREEZE_BACKGROUND, FIELD_DNS, FIELD_WAKE_LOCK,
-            FIELD_PRIORITIZE
+            FIELD_PRIORITIZE, FIELD_ANIMATIONS, FIELD_REFRESH, FIELD_WIFI_SCAN, FIELD_COMPILE,
+            FIELD_TRIM
         )) {
             editor.remove(BoostPreferences.planKey(packageName, field))
         }

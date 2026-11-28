@@ -6,6 +6,11 @@ on:
       - main
       - 'arena/**'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a public release for this build (off by default)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -124,10 +129,11 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      # A Release gives a plain, public download URL. Actions artifacts need a signed-in
-      # session, so this is the link that actually works when tapped on a phone.
+      # Publishing is opt-in: a push only builds and uploads the artifact, so a work-in-progress
+      # commit never becomes the public download. Run the workflow manually with
+      # `publish_release` ticked to cut a release.
       - name: Publish debug APK release
-        if: success() && github.ref != 'refs/heads/main'
+        if: success() && github.ref != 'refs/heads/main' && github.event.inputs.publish_release == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

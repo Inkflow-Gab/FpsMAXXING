@@ -31,6 +31,9 @@ class MainActivityLaunchTest {
             assert(activity.findViewById<android.view.View>(R.id.screenHome) != null)
             assert(activity.findViewById<android.view.View>(R.id.btnHomeBoost) != null)
             assert(activity.findViewById<android.view.View>(R.id.fpsSlider) != null)
+            assert(activity.findViewById<android.view.View>(R.id.deckContainer) != null)
+            assert(activity.findViewById<android.view.View>(R.id.homeBubbleSize) != null)
+            assert(activity.findViewById<android.view.View>(R.id.switchPassThrough) != null)
             assert(!activity.isFinishing)
         }
     }
@@ -56,7 +59,8 @@ class MainActivityLaunchTest {
         listOf(
             R.id.hudFpsValue, R.id.hudTargetFps, R.id.hudCpu, R.id.hudRam, R.id.hudTemp,
             R.id.hudFrameTime, R.id.hudThermal, R.id.hudNet, R.id.hudStatus, R.id.hudBtnBoost,
-            R.id.hudBtnRestore, R.id.hudBtnCollapse, R.id.hudGameName, R.id.hudGameIcon
+            R.id.hudBtnRestore, R.id.hudBtnCollapse, R.id.hudGameName, R.id.hudGameIcon,
+            R.id.hudSizeSlider, R.id.hudSizeUp, R.id.hudSizeDown, R.id.hudSizeValue
         ).forEach { id ->
             assert(panel.findViewById<android.view.View>(id) != null) { "panel is missing view $id" }
         }

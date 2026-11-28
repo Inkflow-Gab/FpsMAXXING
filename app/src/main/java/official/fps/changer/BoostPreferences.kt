@@ -28,6 +28,18 @@ object BoostPreferences {
     const val KEY_OVERLAY_EXPANDED = "overlay_expanded"
     const val KEY_OVERLAY_VISIBLE = "overlay_visible"
 
+    /** Bubble scale, 0.6x to 1.8x. Resizing is live from the panel. */
+    const val KEY_OVERLAY_SCALE = "overlay_scale"
+    const val OVERLAY_SCALE_MIN = 0.6f
+    const val OVERLAY_SCALE_MAX = 1.8f
+    const val OVERLAY_SCALE_DEFAULT = 1.0f
+
+    /** HUD opacity (alpha of the whole bubble), 0.35 to 1.0. */
+    const val KEY_OVERLAY_ALPHA = "overlay_alpha"
+    const val KEY_OVERLAY_PASSTHROUGH = "overlay_passthrough"
+    const val OVERLAY_SCALE_STEP = 0.1f
+    const val OVERLAY_ALPHA_DEFAULT = 1.0f
+
     /** Session bookkeeping so system-wide tweaks can always be restored. */
     const val KEY_SESSION_ACTIVE = "session_active"
     const val KEY_SESSION_PACKAGE = "session_package"
@@ -36,6 +48,12 @@ object BoostPreferences {
     const val KEY_SESSION_SAVED_DNS_MODE = "session_saved_dns_mode"
     const val KEY_SESSION_SAVED_DNS_SPECIFIER = "session_saved_dns_specifier"
     const val KEY_SESSION_STOPPED_APPS = "session_stopped_apps"
+    const val KEY_SESSION_SAVED_ANIM_WINDOW = "session_saved_window_animation_scale"
+    const val KEY_SESSION_SAVED_ANIM_TRANSITION = "session_saved_transition_animation_scale"
+    const val KEY_SESSION_SAVED_ANIM_DURATION = "session_saved_animator_duration_scale"
+    const val KEY_SESSION_SAVED_PEAK_HZ = "session_saved_peak_refresh_rate"
+    const val KEY_SESSION_SAVED_MIN_HZ = "session_saved_min_refresh_rate"
+    const val KEY_SESSION_SAVED_WIFI_SCAN = "session_saved_wifi_scan_always_enabled"
 
     /** Cached SurfaceFlinger layer name per package. */
     const val KEY_LAYER_PREFIX = "layer:"

@@ -13,8 +13,8 @@ android {
         applicationId = "official.fps.changer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "4.0"
+        versionCode = 8
+        versionName = "4.1"
     }
 
     buildTypes {

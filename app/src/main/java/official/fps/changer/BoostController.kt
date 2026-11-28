@@ -225,7 +225,96 @@ object BoostController {
             )
         }
 
-        // ── 8. Persist the session so restore is always possible ──────────────────
+        // ── 8. Animation scales down to zero (system-wide, opt-in, restored later) ──
+        // Taken from Game Booster's "performance tweaks" set. Window and transition
+        // animation are what make menus feel slow; turning them off does not touch the
+        // game's own rendering, only the Android UI around it.
+        if (plan.disableAnimations) {
+            saveOnce(spacePrefs, BoostPreferences.KEY_SESSION_SAVED_ANIM_WINDOW, shell("settings get global window_animation_scale").text)
+            saveOnce(spacePrefs, BoostPreferences.KEY_SESSION_SAVED_ANIM_TRANSITION, shell("settings get global transition_animation_scale").text)
+            saveOnce(spacePrefs, BoostPreferences.KEY_SESSION_SAVED_ANIM_DURATION, shell("settings get global animator_duration_scale").text)
+            val window = shell("settings put global window_animation_scale 0")
+            val transition = shell("settings put global transition_animation_scale 0")
+            val animator = shell("settings put global animator_duration_scale 0")
+            val ok = window.ok && transition.ok && animator.ok
+            record(Step("Animations • Off", if (ok) "Window, transition and animator scales set to 0." else window.text + " " + transition.text + " " + animator.text, ok))
+        }
+
+        // ── 9. Hold the peak refresh rate (system-wide, opt-in, restored later) ────
+        // `settings put global peak_refresh_rate` is honoured by most vendor display
+        // stacks; where it is not, it is a no-op rather than a failure. Min is lowered
+        // too so the panel cannot drop to 60 Hz mid-game.
+        if (plan.maxRefreshRate) {
+            val panelHz = DeviceMetrics.panelHz(context).takeIf { it > 60 } ?: 0
+            if (panelHz == 0) {
+                record(Step("Peak refresh rate", "This display reports no rate above 60 Hz. Skipped.", null))
+            } else {
+                saveOnce(spacePrefs, BoostPreferences.KEY_SESSION_SAVED_PEAK_HZ, shell("settings get global peak_refresh_rate").text)
+                saveOnce(spacePrefs, BoostPreferences.KEY_SESSION_SAVED_MIN_HZ, shell("settings get global min_refresh_rate").text)
+                val peak = shell("settings put global peak_refresh_rate $panelHz")
+                val min = shell("settings put global min_refresh_rate $panelHz")
+                record(
+                    Step(
+                        "Peak refresh rate",
+                        if (peak.ok) "Panel pinned to ${panelHz} Hz" + (if (min.ok) " (min and peak)." else " (peak only).")
+                        else peak.text,
+                        peak.ok
+                    )
+                )
+            }
+        }
+
+        // ── 10. Background Wi-Fi scanning off (system-wide, opt-in, restored later) ─
+        if (plan.disableWifiScan) {
+            saveOnce(spacePrefs, BoostPreferences.KEY_SESSION_SAVED_WIFI_SCAN, shell("settings get global wifi_scan_always_enabled").text)
+            val r = shell("settings put global wifi_scan_always_enabled 0")
+            record(Step("Wi-Fi scan • Off", if (r.ok) "Background Wi-Fi scanning disabled for the session." else r.text, r.ok))
+        }
+
+        // ── 11. Compile the selected game ahead of time (package-scoped) ──────────
+        // `cmd package compile -m speed` AOT-compiles only the named package. It can take
+        // a while on a large game, so it runs with a long timeout and a clear label.
+        if (plan.compileGame) {
+            val quoted = shellQuote(packageName)
+            val r = shell("cmd package compile -m speed -f $quoted", timeout = 90)
+            record(
+                Step(
+                    "AOT compile",
+                    if (r.ok) "Compiled $packageName ahead of time; first launch will be cheaper."
+                    else r.text.ifBlank { "The compiler rejected the request." },
+                    r.ok
+                )
+            )
+        }
+
+        // ── 12. Trim the selected game's background memory (package-scoped) ───────
+        // `am send-trim-memory` asks only this process to release caches; it never kills
+        // the game and never touches another app.
+        if (plan.trimGameMemory) {
+            val r = shell("am send-trim-memory ${shellQuote(packageName)} RUNNING_LOW")
+            record(
+                Step(
+                    "Trim memory",
+                    if (r.ok) "Asked $packageName to release cached memory." else r.text,
+                    r.ok
+                )
+            )
+        }
+
+        // ── 13. Pin the game's process priority ───────────────────────────────────
+        // renice needs root on modern Android; where it is refused the step records the
+        // refusal instead of pretending it worked.
+        if (plan.prioritizeGame) {
+            val pid = shell("pidof ${shellQuote(packageName)}").text.trim().split(' ').firstOrNull().orEmpty()
+            if (pid.isNotEmpty() && pid.all { it.isDigit() }) {
+                val r = shell("renice -n -10 -p $pid", preferRoot = true)
+                record(Step("Process priority", if (r.ok) "PID $pid raised to nice -10 for the session." else r.text, r.ok))
+            } else {
+                record(Step("Process priority", "The game is not running yet, so there is no PID to raise.", null))
+            }
+        }
+
+        // ── 14. Persist the session so restore is always possible ──────────────────
         spacePrefs.edit()
             .putBoolean(BoostPreferences.KEY_SESSION_ACTIVE, true)
             .putString(BoostPreferences.KEY_SESSION_PACKAGE, packageName)
@@ -233,11 +322,12 @@ object BoostController {
             .apply()
 
         val report = Report(packageName, steps, System.currentTimeMillis() - startedAt)
-        CommandLog.append(
-            context,
+        CommandLog.add(
+            if (report.anySuccess) CommandLog.Level.OK else CommandLog.Level.WARN,
             "BOOST",
+            "Plan applied in ${report.durationMs} ms • ${steps.count { it.ok == true }} ok, ${steps.count { it.ok == false }} failed",
             packageName,
-            steps.joinToString("\n") { "${it.ok?.let { ok -> if (ok) "OK  " else "FAIL" } ?: "INFO"} ${it.label}: ${it.detail.lineSequence().first()}" }
+            context = context,
         )
         done(report)
     }
@@ -308,6 +398,18 @@ object BoostController {
                 .apply()
         }
 
+        // Restore animation scales.
+        restoreSetting(spacePrefs, "settings put global window_animation_scale %s", BoostPreferences.KEY_SESSION_SAVED_ANIM_WINDOW, "Animations • Window", ::record)
+        restoreSetting(spacePrefs, "settings put global transition_animation_scale %s", BoostPreferences.KEY_SESSION_SAVED_ANIM_TRANSITION, "Animations • Transition", ::record)
+        restoreSetting(spacePrefs, "settings put global animator_duration_scale %s", BoostPreferences.KEY_SESSION_SAVED_ANIM_DURATION, "Animations • Animator", ::record)
+
+        // Restore peak/min refresh rate.
+        restoreSetting(spacePrefs, "settings put global peak_refresh_rate %s", BoostPreferences.KEY_SESSION_SAVED_PEAK_HZ, "Peak refresh rate", ::record)
+        restoreSetting(spacePrefs, "settings put global min_refresh_rate %s", BoostPreferences.KEY_SESSION_SAVED_MIN_HZ, "Min refresh rate", ::record)
+
+        // Restore background Wi-Fi scanning.
+        restoreSetting(spacePrefs, "settings put global wifi_scan_always_enabled %s", BoostPreferences.KEY_SESSION_SAVED_WIFI_SCAN, "Wi-Fi scan", ::record)
+
         // Unfreeze anything this app froze. `pm enable` needs a privileged uid; try root first
         // and then whatever shell is available, so an app can never be left disabled because
         // root went away between the boost and the restore.
@@ -341,15 +443,68 @@ object BoostController {
             .apply()
 
         val report = Report(packageName, steps, System.currentTimeMillis() - startedAt)
-        CommandLog.append(context, "RESTORE", packageName, steps.joinToString("\n") { it.label })
+        CommandLog.add(
+            CommandLog.Level.INFO,
+            "RESTORE",
+            "Plan restored in ${report.durationMs} ms; system values put back",
+            packageName,
+            context = context,
+        )
         done(report)
     }
 
-    /** Runs one shell line synchronously on this thread. */
-    private fun shell(command: String, timeout: Long = 20, preferRoot: Boolean = false): PrivilegedShell.Result {
-        CommandLog.append(null, "EXEC", null, command)
+    /**
+     * Puts one saved `settings get` value back and forgets it.
+     *
+     * Values the shell reports as `null` were never set by the user, so the key is deleted
+     * instead of being written back as the literal string "null" — that would corrupt the
+     * setting rather than restore it.
+     */
+    private fun restoreSetting(
+        prefs: android.content.SharedPreferences,
+        commandFormat: String,
+        key: String,
+        label: String,
+        record: (Step) -> Unit,
+    ) {
+        val saved = prefs.getString(key, null) ?: return
+        val value = saved.trim()
+        val result = if (value.isEmpty() || value == "null") {
+            shell("settings delete global " + settingName(key))
+        } else {
+            shell(commandFormat.format(value))
+        }
+        record(
+            Step(
+                label,
+                if (result.ok) "Restored to ${if (value.isEmpty() || value == "null") "the device default" else value}."
+                else result.text,
+                result.ok
+            )
+        )
+        prefs.edit().remove(key).apply()
+    }
+
+    /** `session_saved_peak_refresh_rate` -> `peak_refresh_rate`, for the delete fallback. */
+    private fun settingName(key: String): String = key.removePrefix("session_saved_")
+
+    /**
+     * Runs one shell line synchronously on this thread and records it.
+     *
+     * Every privileged command in this file goes through here, so the console always shows the
+     * exact text that reached the shell together with its output and exit status.
+     */
+    private fun shell(
+        command: String,
+        timeout: Long = 20,
+        preferRoot: Boolean = false,
+        scope: String? = null,
+        label: String = "shell",
+    ): PrivilegedShell.Result {
         val transport = if (preferRoot) PrivilegedShell.Transport.ROOT else PrivilegedShell.Transport.SHIZUKU
-        return PrivilegedShell.executeBlocking(command, timeout, transport)
+        val result = PrivilegedShell.executeBlocking(command, timeout, transport)
+        CommandLog.shell("SHELL", label, command, result, scope)
+        return result
     }
 
     /**

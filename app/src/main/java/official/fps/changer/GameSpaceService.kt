@@ -65,6 +65,8 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         private const val REQUEST_STOP = 11
         private const val REQUEST_RESTORE = 12
         private const val REQUEST_TOGGLE_HUD = 13
+        private const val REQUEST_PASSTHROUGH = 14
+        const val ACTION_TOGGLE_PASSTHROUGH = "official.fps.changer.TOGGLE_PASSTHROUGH"
     }
 
     private val prefs by lazy {
@@ -106,6 +108,8 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private var panelNet: TextView? = null
     private var panelStatus: TextView? = null
     private var panelBoostButton: MaterialButton? = null
+    private var sizeSlider: com.google.android.material.slider.Slider? = null
+    private var sizeValueLabel: TextView? = null
 
     private var dragStartX = 0f
     private var dragStartY = 0f
@@ -113,6 +117,27 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private var dragOriginY = 0
     private var dragMoved = false
     private var touchSlop = 12
+
+    /**
+     * Bubble scale, 0.6–1.8, persisted so the size survives a reboot.
+     *
+     * The bubble is a plain overlay window, so "resize" means recomputing the window size and
+     * every text size inside it from [OverlayGeometry] — there is no layout weight to lean on.
+     */
+    @Volatile
+    private var overlayScale = BoostPreferences.OVERLAY_SCALE_DEFAULT
+
+    /**
+     * True while the bubble ignores touch entirely.
+     *
+     * `TYPE_APPLICATION_OVERLAY` windows still receive their own input region, so a bubble
+     * sitting in the corner of a game swallows the first tap near it. When pass-through is on
+     * the window is `FLAG_NOT_TOUCHABLE`, which hands every event to the game underneath and
+     * leaves the notification (and the in-app toggle) as the way back. That is the only way to
+     * guarantee a tap in the game is never delayed by this app.
+     */
+    @Volatile
+    private var passThrough = false
 
     @Volatile
     private var selectedPackage: String? = null
@@ -153,6 +178,10 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     override fun onCreate() {
         super.onCreate()
         CommandLog.install(this)
+        overlayScale = OverlayGeometry.clampScale(
+            prefs.getFloat(BoostPreferences.KEY_OVERLAY_SCALE, BoostPreferences.OVERLAY_SCALE_DEFAULT)
+        )
+        passThrough = prefs.getBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, false)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         touchSlop = (12 * resources.displayMetrics.density).roundToInt()
         workerThread = HandlerThread("game-space-telemetry").also { it.start() }
@@ -187,6 +216,15 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
                 prefs.edit().putBoolean(BoostPreferences.KEY_OVERLAY_VISIBLE, false).apply()
                 hideOverlayWindows()
                 updateNotification(SessionSupervisor.isActive())
+                return START_STICKY
+            }
+            ACTION_TOGGLE_PASSTHROUGH -> {
+                if (hudVisible) {
+                    togglePassThrough()
+                    updateNotification(SessionSupervisor.isActive())
+                } else {
+                    setStatus("Turn the HUD on before changing how the bubble takes taps.")
+                }
                 return START_STICKY
             }
             ACTION_ENABLE_OVERLAY -> {
@@ -239,6 +277,21 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
                     SessionSupervisor.end(this, this)
                     setStatus("Selection changed to ${appLabel(selectedPackage.orEmpty())}.")
                 }
+                // The app's Home screen writes size and tap-through straight to preferences;
+                // re-reading them here is what makes a change from the app visible on the
+                // floating bubble without restarting the service.
+                val newScale = OverlayGeometry.clampScale(
+                    prefs.getFloat(BoostPreferences.KEY_OVERLAY_SCALE, BoostPreferences.OVERLAY_SCALE_DEFAULT)
+                )
+                val newPassThrough = prefs.getBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, false)
+                if (newPassThrough != passThrough) {
+                    passThrough = newPassThrough
+                    rebuildBubble()
+                } else if (newScale != overlayScale) {
+                    applyScale(newScale, persist = false)
+                    sizeSlider?.value = newScale
+                }
+                applyBubbleAlpha()
                 refreshGameHeader()
             }
         }
@@ -376,19 +429,19 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         bubbleBar = view.findViewById(R.id.hudBubbleBar)
         bubbleDot = view.findViewById(R.id.hudLiveDot)
 
+        val size = bubbleEdgePx()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            size,
+            size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            bubbleFlags(),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = clampX(prefs.getInt(BoostPreferences.KEY_OVERLAY_X, defaultBubbleX()))
             y = clampY(prefs.getInt(BoostPreferences.KEY_OVERLAY_Y, defaultBubbleY()))
         }
+        applyScaleTo(view, size)
         try {
             windowManager?.addView(view, params)
         } catch (error: Throwable) {
@@ -398,7 +451,107 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         bubbleParams = params
         bubbleView = view
         bindBubbleTouch(view)
+        applyBubbleAlpha()
         renderFps()
+    }
+
+
+    /**
+     * Window flags for the bubble.
+     *
+     * The difference between `FLAG_NOT_TOUCHABLE` and the normal set is the whole point of
+     * pass-through mode: a not-touchable window is left out of input dispatch, so Android
+     * delivers the tap to the game in the same frame instead of first asking this window.
+     */
+    private fun bubbleFlags(): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (passThrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        return flags
+    }
+
+    private fun bubbleEdgePx(): Int =
+        OverlayGeometry.bubbleSizePx(overlayScale, resources.displayMetrics.density)
+
+    /**
+     * Sizes the bubble contents for the current scale.
+     *
+     * The card is a fixed square from the window params, so the text, the progress bar and the
+     * live dot all have to be re-derived; [OverlayGeometry.bubbleType] keeps the number inside
+     * the circle at every step between 60% and 180%.
+     */
+    private fun applyScaleTo(view: View, sizePx: Int) {
+        val density = resources.displayMetrics.density
+        val type = OverlayGeometry.bubbleType(sizePx, density)
+        val card = view.findViewById<View>(R.id.hudBubble)
+        card?.layoutParams = card?.layoutParams?.apply {
+            width = sizePx
+            height = sizePx
+        }
+        (card as? MaterialCardView)?.radius = sizePx * 0.33f
+        bubbleValue?.textSize = type.valueSp
+        bubbleUnit?.textSize = type.unitSp
+        bubbleBar?.let { bar ->
+            val track = bar.parent as? View
+            track?.layoutParams = track?.layoutParams?.apply {
+                width = type.barWidthPx
+                height = (density * 3f).roundToInt().coerceAtLeast(2)
+            }
+            bar.layoutParams = bar.layoutParams?.apply { width = 0 }
+        }
+        bubbleDot?.layoutParams = bubbleDot?.layoutParams?.apply {
+            width = type.dotPx
+            height = type.dotPx
+        }
+        view.requestLayout()
+    }
+
+    private fun applyBubbleAlpha() {
+        val alpha = prefs.getFloat(BoostPreferences.KEY_OVERLAY_ALPHA, BoostPreferences.OVERLAY_ALPHA_DEFAULT)
+            .coerceIn(0.3f, 1f)
+        bubbleView?.alpha = alpha
+    }
+
+    /** Rebuilds the bubble window after a size or pass-through change, keeping its position. */
+    private fun rebuildBubble() {
+        hideBubble()
+        if (hudVisible) showBubble()
+    }
+
+    private fun applyScale(scale: Float, persist: Boolean) {
+        overlayScale = OverlayGeometry.clampScale(scale)
+        if (persist) {
+            prefs.edit().putFloat(BoostPreferences.KEY_OVERLAY_SCALE, overlayScale).apply()
+        }
+        if (bubbleView == null) return
+        val params = bubbleParams ?: return
+        val size = bubbleEdgePx()
+        params.width = size
+        params.height = size
+        params.x = clampX(params.x)
+        params.y = clampY(params.y)
+        bubbleView?.let { applyScaleTo(it, size) }
+        safeUpdate(bubbleView, params)
+        sizeValueLabel?.text = "${(overlayScale * 100).roundToInt()}%"
+        if (persist) renderFps()
+    }
+
+    /** Exposed for the notification's "tap-through" action. */
+    @Suppress("unused")
+    private fun setPassThrough(enabled: Boolean) {
+        if (passThrough == enabled) return
+        togglePassThrough()
+    }
+
+    private fun togglePassThrough() {
+        passThrough = !passThrough
+        prefs.edit().putBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, passThrough).apply()
+        rebuildBubble()
+        setStatus(
+            if (passThrough) "Bubble is pass-through: taps reach the game. Use the notification to change it."
+            else "Bubble accepts taps again. Drag it, or tap for controls."
+        )
     }
 
     private fun bindBubbleTouch(view: View) {
@@ -469,6 +622,31 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         panelStatus = view.findViewById(R.id.hudStatus)
         panelBoostButton = view.findViewById(R.id.hudBtnBoost)
 
+        sizeSlider = view.findViewById<com.google.android.material.slider.Slider>(R.id.hudSizeSlider).apply {
+            value = OverlayGeometry.clampScale(overlayScale)
+            addOnChangeListener { _, value, fromUser ->
+                if (!fromUser) return@addOnChangeListener
+                applyScale(value, persist = false)
+            }
+            addOnSliderTouchListener(object : com.google.android.material.slider.Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: com.google.android.material.slider.Slider) {}
+                override fun onStopTrackingTouch(slider: com.google.android.material.slider.Slider) {
+                    applyScale(slider.value, persist = true)
+                }
+            })
+        }
+        sizeValueLabel = view.findViewById<TextView>(R.id.hudSizeValue).apply {
+            text = "${(overlayScale * 100).roundToInt()}%"
+        }
+        view.findViewById<View>(R.id.hudSizeUp).setOnClickListener {
+            applyScale(overlayScale + BoostPreferences.OVERLAY_SCALE_STEP, persist = true)
+            sizeSlider?.value = OverlayGeometry.clampScale(overlayScale)
+        }
+        view.findViewById<View>(R.id.hudSizeDown).setOnClickListener {
+            applyScale(overlayScale - BoostPreferences.OVERLAY_SCALE_STEP, persist = true)
+            sizeSlider?.value = OverlayGeometry.clampScale(overlayScale)
+        }
+
         view.findViewById<View>(R.id.hudBtnCollapse).setOnClickListener { togglePanel() }
         view.findViewById<View>(R.id.hudBtnBoost).setOnClickListener {
             val pkg = selectedPackage ?: return@setOnClickListener
@@ -477,6 +655,10 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             } else {
                 runBoost(pkg, automatic = false)
             }
+        }
+        view.findViewById<View>(R.id.hudSizeUp).setOnLongClickListener {
+            setStatus("Bubble size ${(overlayScale * 100).roundToInt()}%. Drag the bubble to move it.")
+            true
         }
         view.findViewById<View>(R.id.hudBtnRestore).setOnClickListener {
             setStatus("Restoring game mode, DND and DNS…")
@@ -543,10 +725,16 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         panelNet = null
         panelStatus = null
         panelBoostButton = null
+        sizeSlider = null
+        sizeValueLabel = null
     }
 
     private fun hideOverlayWindows() {
         hidePanel()
+        hideBubble()
+    }
+
+    private fun hideBubble() {
         val view = bubbleView ?: return
         try {
             if (view.parent != null) windowManager?.removeView(view)
@@ -692,7 +880,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         val target = lastFps ?: 0
         val fraction = (target.toFloat() / hz.toFloat()).coerceIn(0f, 1f)
         bubbleBar?.let { bar ->
-            val trackWidth = dp(48)
+            val trackWidth = OverlayGeometry.bubbleType(bubbleEdgePx(), resources.displayMetrics.density).barWidthPx
             val params = bar.layoutParams ?: return@let
             params.width = (trackWidth * fraction).roundToInt()
             bar.layoutParams = params
@@ -749,7 +937,7 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
         lastStatus = message
         mainHandler.post {
             panelStatus?.text = message
-            CommandLog.append(this, "HUD", selectedPackage, message)
+            CommandLog.add(CommandLog.Level.INFO, "HUD", message, selectedPackage, context = this)
         }
     }
 
@@ -782,17 +970,29 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
     private fun screenHeight() = resources.displayMetrics.heightPixels
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-    private fun defaultBubbleX() = (screenWidth() - dp(78) - dp(12)).coerceAtLeast(dp(12))
+    private fun defaultBubbleX() = (screenWidth() - bubbleEdgePx() - dp(12)).coerceAtLeast(dp(12))
     private fun defaultBubbleY() = dp(140)
 
-    private fun clampX(x: Int): Int {
-        val width = bubbleView?.width?.takeIf { it > 0 } ?: dp(78)
-        return x.coerceIn(0, (screenWidth() - width).coerceAtLeast(0))
-    }
+    /**
+     * Position clamp.
+     *
+     * Uses the view's measured size when it has one and the geometric size otherwise, so a
+     * clamp during the first frame (before layout) still respects the real bubble edge rather
+     * than the old 78dp constant.
+     */
+    private fun clampX(x: Int): Int = overlayBounds().clampX(x)
 
-    private fun clampY(y: Int): Int {
-        val height = bubbleView?.height?.takeIf { it > 0 } ?: dp(78)
-        return y.coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+    private fun clampY(y: Int): Int = overlayBounds().clampY(y)
+
+    private fun overlayBounds(): OverlayGeometry.Bounds {
+        val edge = bubbleView?.width?.takeIf { it > 0 } ?: bubbleEdgePx()
+        return OverlayGeometry.bounds(
+            displayWidth = screenWidth(),
+            displayHeight = screenHeight(),
+            viewWidth = edge,
+            viewHeight = edge,
+            marginPx = dp(8),
+        )
     }
 
     private fun clampPanelX(x: Int): Int = x.coerceIn(0, (screenWidth() - dp(296)).coerceAtLeast(0))
@@ -850,6 +1050,12 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
             ),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val passthrough = PendingIntent.getService(
+            this,
+            REQUEST_PASSTHROUGH,
+            Intent(this, GameSpaceService::class.java).setAction(ACTION_TOGGLE_PASSTHROUGH),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val pkg = selectedPackage
         val label = if (pkg != null) appLabel(pkg) else "no game selected"
         val fps = lastFps?.let { "$it FPS" }
@@ -872,6 +1078,11 @@ class GameSpaceService : Service(), SessionSupervisor.Listener {
                 R.drawable.ic_game_space_24,
                 if (hudVisible) "Hide HUD" else "Show HUD",
                 toggleHud
+            )
+            .addAction(
+                R.drawable.ic_game_space_24,
+                if (passThrough) "Bubble: taps through" else "Bubble: taps itself",
+                passthrough
             )
             .addAction(R.drawable.ic_restart_24, "Restore", restore)
             .addAction(R.drawable.ic_close_24, "Stop", stop)

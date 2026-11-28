@@ -126,6 +126,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchDnd: MaterialSwitch
     private lateinit var switchDns: MaterialSwitch
     private lateinit var switchWakeLock: MaterialSwitch
+    private lateinit var switchAnimations: MaterialSwitch
+    private lateinit var switchRefresh: MaterialSwitch
+    private lateinit var switchWifiScan: MaterialSwitch
+    private lateinit var switchCompile: MaterialSwitch
+    private lateinit var switchTrimMemory: MaterialSwitch
+    private lateinit var homeBubbleSize: com.google.android.material.slider.Slider
+    private lateinit var homeBubbleSizeValue: TextView
+    private lateinit var switchPassThrough: MaterialSwitch
+    private lateinit var deckContainer: View
+    private lateinit var consoleCount: TextView
+    private lateinit var btnShareConsole: MaterialButton
+    private lateinit var btnClearConsole: MaterialButton
 
     private var prefLabelRoblox: String = "Low graphics"
     private var validationNotice: String? = null
@@ -233,11 +245,13 @@ class MainActivity : AppCompatActivity() {
             startHudService()
         }
         startHomeTelemetry()
+        startConsoleRefresh()
     }
 
     override fun onPause() {
         super.onPause()
         mainHandler.removeCallbacks(homeTelemetry)
+        stopConsoleRefresh()
     }
 
     override fun onDestroy() {
@@ -321,6 +335,18 @@ class MainActivity : AppCompatActivity() {
         switchDnd = findViewById(R.id.switchDnd)
         switchDns = findViewById(R.id.switchDns)
         switchWakeLock = findViewById(R.id.switchWakeLock)
+        switchAnimations = findViewById(R.id.switchAnimations)
+        switchRefresh = findViewById(R.id.switchRefresh)
+        switchWifiScan = findViewById(R.id.switchWifiScan)
+        switchCompile = findViewById(R.id.switchCompile)
+        switchTrimMemory = findViewById(R.id.switchTrimMemory)
+        homeBubbleSize = findViewById(R.id.homeBubbleSize)
+        homeBubbleSizeValue = findViewById(R.id.homeBubbleSizeValue)
+        switchPassThrough = findViewById(R.id.switchPassThrough)
+        deckContainer = findViewById(R.id.deckContainer)
+        consoleCount = findViewById(R.id.consoleCount)
+        btnShareConsole = findViewById(R.id.btnShareConsole)
+        btnClearConsole = findViewById(R.id.btnClearConsole)
 
         settingsVersion.text = "FPSMAXXING v${packageVersionName()} • Shizuku ADB shell • no root needed"
     }
@@ -350,6 +376,13 @@ class MainActivity : AppCompatActivity() {
         btnBatterySettings.setOnClickListener { openBatterySettings() }
         findViewById<View>(R.id.btnMatchHz).setOnClickListener { matchDisplayHz() }
         findViewById<View>(R.id.btnCommandLog).setOnClickListener { showCommandLog() }
+        btnShareConsole.setOnClickListener { shareConsole() }
+        btnClearConsole.setOnClickListener {
+            CommandLog.clear()
+            renderCommandLog()
+            log("Console cleared.")
+        }
+        buildCommandDeck()
         btnOverlayPermission.setOnClickListener { openOverlayPermissionSettings() }
         btnUsagePermission.setOnClickListener { openUsagePermissionSettings() }
         btnNotificationPermission.setOnClickListener { requestOrOpenNotificationSettings() }
@@ -378,6 +411,26 @@ class MainActivity : AppCompatActivity() {
             if (syncingUi) return@setOnCheckedChangeListener
             toggleHud(checked)
         }
+        homeBubbleSize.value = OverlayGeometry.clampScale(
+            gameSpacePreferences.getFloat(BoostPreferences.KEY_OVERLAY_SCALE, BoostPreferences.OVERLAY_SCALE_DEFAULT)
+        )
+        homeBubbleSizeValue.text = "${(homeBubbleSize.value * 100).roundToInt()}%"
+        homeBubbleSize.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser) return@addOnChangeListener
+            homeBubbleSizeValue.text = "${(value * 100).roundToInt()}%"
+            gameSpacePreferences.edit().putFloat(BoostPreferences.KEY_OVERLAY_SCALE, value).apply()
+            notifyServiceSelection()
+        }
+        switchPassThrough.isChecked = gameSpacePreferences.getBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, false)
+        switchPassThrough.setOnCheckedChangeListener { _, checked ->
+            if (syncingUi) return@setOnCheckedChangeListener
+            gameSpacePreferences.edit().putBoolean(BoostPreferences.KEY_OVERLAY_PASSTHROUGH, checked).apply()
+            notifyServiceSelection()
+            log(
+                if (checked) "Bubble set to tap-through: the game receives every touch."
+                else "Bubble accepts touch again."
+            )
+        }
         switchHudHome.setOnCheckedChangeListener { _, checked ->
             if (syncingUi) return@setOnCheckedChangeListener
             toggleHud(checked)
@@ -391,7 +444,8 @@ class MainActivity : AppCompatActivity() {
         }
         listOf(
             switchGameMode, switchPreferPerformance, switchPrioritize, switchStopBackground,
-            switchDnd, switchDns, switchWakeLock
+            switchDnd, switchDns, switchWakeLock, switchAnimations, switchRefresh,
+            switchWifiScan, switchCompile, switchTrimMemory
         ).forEach { toggle ->
             toggle.setOnCheckedChangeListener { _, _ -> if (!syncingUi) saveCurrentPlan() }
         }
@@ -562,6 +616,11 @@ class MainActivity : AppCompatActivity() {
             cloudflareDns = switchDns.isChecked,
             keepCpuAwake = switchWakeLock.isChecked,
             prioritizeGame = switchPrioritize.isChecked,
+            disableAnimations = switchAnimations.isChecked,
+            maxRefreshRate = switchRefresh.isChecked,
+            disableWifiScan = switchWifiScan.isChecked,
+            compileGame = switchCompile.isChecked,
+            trimGameMemory = switchTrimMemory.isChecked,
         )
     }
 
@@ -599,6 +658,11 @@ class MainActivity : AppCompatActivity() {
         switchDnd.isChecked = plan.doNotDisturb
         switchDns.isChecked = plan.cloudflareDns
         switchWakeLock.isChecked = plan.keepCpuAwake
+        switchAnimations.isChecked = plan.disableAnimations
+        switchRefresh.isChecked = plan.maxRefreshRate
+        switchWifiScan.isChecked = plan.disableWifiScan
+        switchCompile.isChecked = plan.compileGame
+        switchTrimMemory.isChecked = plan.trimGameMemory
         homeTargetFps.text = plan.fps.toString()
         optionBackgroundAppsHint.text = BackgroundApps.describe(this, selectedTarget.packageName)
         prefLabelRoblox = gamePreferences.getString(
@@ -770,9 +834,13 @@ class MainActivity : AppCompatActivity() {
         val result = PrivilegedShell.executeBlocking(
             "mkdir -p /data/local/tmp && printf '%s' '$json' > $FILE_TMP && chmod 644 $FILE_TMP"
         )
-        CommandLog.append(
-            this, "ROBLOX", target.packageName,
-            "ClientAppSettings.json preset=${preset.name}: " + (if (result.ok) "written" else result.text)
+        CommandLog.shell(
+            "ROBLOX",
+            "ClientAppSettings.json • ${preset.name.lowercase()} preset",
+            "printf '%s' '<flags>' > $FILE_TMP",
+            result,
+            target.packageName,
+            this,
         )
         mainHandler.post {
             addStepRow(
@@ -825,24 +893,166 @@ class MainActivity : AppCompatActivity() {
         container.addView(row)
     }
 
+
+    // ── ADB command deck ─────────────────────────────────────────────────────────
+
+    /**
+     * Builds the tappable command deck from [CommandDeck].
+     *
+     * Each button runs exactly one command through the privileged shell, on a background
+     * thread, and writes the command plus its output to the console. Buttons that need a game
+     * are disabled until one is selected, and root-only buttons stay disabled without root, so
+     * a tap can never do something the device cannot do.
+     */
+    private fun buildCommandDeck() {
+        val container = deckContainer as ViewGroup
+        container.removeAllViews()
+        val shizuku = PrivilegedShell.shizukuReady()
+        val root = PrivilegedShell.rootReady()
+        val pkg = selectedTarget.packageName
+
+        for (group in CommandDeck.groups()) {
+            val header = TextView(this).apply {
+                text = group.title
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.hud_muted))
+                textSize = 10f
+                letterSpacing = 0.12f
+                setPadding(0, dp(12), 0, dp(6))
+            }
+            container.addView(header)
+
+            for (action in CommandDeck.actionsFor(group)) {
+                val row = LayoutInflater.from(this).inflate(R.layout.row_command_button, container, false)
+                row.findViewById<TextView>(R.id.cmdTitle).text = action.title
+                row.findViewById<TextView>(R.id.cmdDetail).text = action.detail
+                val badge = row.findViewById<TextView>(R.id.cmdBadge)
+                val dot = row.findViewById<View>(R.id.cmdDot)
+
+                val needsGame = action.needsPackage && !CommandDeck.valid(pkg)
+                val rootOnly = action.privilege == CommandDeck.Privilege.ROOT && !root
+                val noShell = !shizuku && !root
+                val enabled = !needsGame && !rootOnly && !noShell
+
+                badge.text = when {
+                    action.privilege == CommandDeck.Privilege.ROOT -> if (root) "ROOT" else "needs root"
+                    needsGame -> "pick game"
+                    noShell -> "needs shell"
+                    else -> "adb"
+                }
+                dot.setBackgroundResource(
+                    if (enabled) R.drawable.bg_dot_ok else R.drawable.bg_dot_off
+                )
+                row.isEnabled = enabled
+                row.alpha = if (enabled) 1f else 0.55f
+                row.setOnClickListener { if (enabled) runDeckAction(action) }
+                container.addView(row)
+            }
+        }
+    }
+
+    private fun runDeckAction(action: CommandDeck.Action) {
+        val pkg = selectedTarget.packageName
+        val command = CommandDeck.resolve(action, pkg, panelHz = DeviceMetrics.panelHz(this))
+        if (command == null) {
+            log(
+                if (action.usesPanelHz) "This display reports no rate above 60 Hz, so ${action.title} has nothing to set."
+                else "Pick an installed game first — ${action.title} is game-scoped."
+            )
+            return
+        }
+        log("Running ${action.title}…")
+        addStepRow(BoostController.Step(action.title, command, null))
+        Thread {
+            val preference = if (action.privilege == CommandDeck.Privilege.ROOT) {
+                PrivilegedShell.Transport.ROOT
+            } else {
+                PrivilegedShell.Transport.SHIZUKU
+            }
+            val result = PrivilegedShell.executeBlocking(command, timeoutSec = 25, prefer = preference)
+            CommandLog.shell(
+                tag = action.group.name.take(6),
+                message = action.title,
+                command = command,
+                result = result,
+                packageName = pkg.takeIf { action.needsPackage },
+                context = this,
+            )
+            mainHandler.post {
+                addStepRow(
+                    BoostController.Step(
+                        action.title,
+                        result.text.ifBlank {
+                            if (result.ok) "Done, no output." else result.kind.name.lowercase().replace('_', ' ')
+                        },
+                        result.ok,
+                    )
+                )
+                renderCommandLog()
+                updateShellUi()
+                if (action.id == "reenable_frozen") {
+                    log("Re-enabled any frozen apps. Check the console for details.")
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** Hands the console to any app, so a bug report can include exactly what ran. */
+    private fun shareConsole() {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "FPSMAXXING console")
+            putExtra(Intent.EXTRA_TEXT, CommandLog.exportText())
+        }
+        try {
+            startActivity(Intent.createChooser(intent, "Share console"))
+        } catch (_: Throwable) {
+            log("No app available to share the console.")
+        }
+    }
+
     private fun renderSteps(report: BoostController.Report) {
         clearSteps()
         report.steps.forEach { addStepRow(it) }
     }
 
+    /**
+     * Repaints the console from the structured log.
+     *
+     * The log is read from disk on a worker because it is a 250-entry ring, and the panel is
+     * refreshed on a timer so a command finished by the HUD service shows up here too.
+     */
     private fun renderCommandLog() {
-        val log = CommandLog.read()
-        if (log.isBlank()) return
-        logView.text = log.lines().take(18).joinToString("\n")
+        val size = CommandLog.read().size
+        logView.text = CommandLog.render(limit = 40)
+        consoleCount.text = "$size ${if (size == 1) "entry" else "entries"}"
+    }
+
+    private val consoleRefresh = object : Runnable {
+        override fun run() {
+            if (::logView.isInitialized) {
+                renderCommandLog()
+                updateShellUi()
+            }
+            mainHandler.postDelayed(this, 2_000L)
+        }
+    }
+
+    private fun startConsoleRefresh() {
+        mainHandler.removeCallbacks(consoleRefresh)
+        mainHandler.post(consoleRefresh)
+    }
+
+    private fun stopConsoleRefresh() {
+        mainHandler.removeCallbacks(consoleRefresh)
     }
 
     private fun showCommandLog() {
-        val text = CommandLog.read().ifBlank { "No commands have run yet." }
         MaterialAlertDialogBuilder(this)
-            .setTitle("Command log")
-            .setMessage(text)
+            .setTitle("Command console · ${CommandLog.read().size} entries")
+            .setMessage(CommandLog.exportText())
             .setPositiveButton("Close", null)
-            .setNeutralButton("Clear") { _, _ ->
+            .setNeutralButton("Share") { _, _ -> shareConsole() }
+            .setNegativeButton("Clear") { _, _ ->
                 CommandLog.clear()
                 renderCommandLog()
             }
@@ -1010,6 +1220,7 @@ class MainActivity : AppCompatActivity() {
         val plan = BoostPlanStore.load(gamePreferences, selectedTarget.packageName)
         homeTargetFps.text = plan.fps.toString()
         homePanelHz.text = "panel ${DeviceMetrics.panelHz(this)} Hz"
+        if (::deckContainer.isInitialized) buildCommandDeck()
     }
 
     private fun gameGuide(target: GameTarget, hasGame: Boolean): String = when {
