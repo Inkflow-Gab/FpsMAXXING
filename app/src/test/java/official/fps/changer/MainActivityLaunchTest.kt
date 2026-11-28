@@ -1,0 +1,94 @@
+package official.fps.changer
+
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.Shadows
+import android.content.Context
+
+/**
+ * Launches the real Activity and the real Service in a Robolectric runtime.
+ *
+ * `adb` is not available in CI, so this is the only way to catch a start-up crash (an
+ * inflation error, a `Resources.NotFoundException`, a null theme attribute, a cast against a
+ * stub `android.jar`) before it ships. Each SDK level is covered because the app's
+ * display, foreground-service and notification paths branch on the API level.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28, 33, 34])
+class MainActivityLaunchTest {
+
+    @Test
+    fun activityCreatesWithoutCrashing() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            // The content view must actually be there; a silently failed inflate would pass a
+            // plain "did not throw" check.
+            assert(activity.findViewById<android.view.View>(R.id.screenHome) != null)
+            assert(activity.findViewById<android.view.View>(R.id.btnHomeBoost) != null)
+            assert(activity.findViewById<android.view.View>(R.id.fpsSlider) != null)
+            assert(!activity.isFinishing)
+        }
+    }
+
+    @Test
+    fun activitySurvivesResumeAndNavigation() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            controller.pause().resume()
+            val nav = controller.get().findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(
+                R.id.bottomNavigation
+            )
+            nav.selectedItemId = R.id.navBooster
+            nav.selectedItemId = R.id.navSettings
+            nav.selectedItemId = R.id.navAbout
+            nav.selectedItemId = R.id.navHome
+            assert(!controller.get().isFinishing)
+        }
+    }
+
+    @Test
+    fun serviceStartsAndStopsCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // Overlay permission is not granted in the test runtime, so the service is expected to
+        // stop itself; it must do so without throwing.
+        val controller = Robolectric.buildService(GameSpaceService::class.java)
+        controller.create().startCommand(0, 0)
+        controller.destroy()
+        assert(context != null)
+    }
+
+    @Test
+    fun bootReceiverIsANoOpWhenTheHudIsOff() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val receiver = BootReceiver()
+        receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+    }
+
+    @Test
+    fun commandLogInstallAndAppendWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        CommandLog.install(context)
+        CommandLog.clear()
+        CommandLog.append(context, "TEST", "com.example.game", "dumpsys SurfaceFlinger --list")
+        assert(CommandLog.read().contains("com.example.game"))
+        CommandLog.clear()
+    }
+
+    @Test
+    fun deviceMetricsNeverThrowOnAnyApiLevel() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        DeviceMetrics.panelHz(context)
+        DeviceMetrics.maxPanelHz(context)
+        DeviceMetrics.thermalStatus(context)
+        DeviceMetrics.ram(context)
+        DeviceMetrics.battery(context)
+        DeviceMetrics.snapshot(context, 120)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Robolectric.buildActivity(MainActivity::class.java).setup().use { }
+        }
+    }
+}
