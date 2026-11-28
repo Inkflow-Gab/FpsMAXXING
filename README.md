@@ -1,93 +1,87 @@
-# FPS Changer (FpsMAXXING)
+# Game FPS Booster
 
-An Android companion for Roblox performance tuning. It can write local
-`ClientAppSettings.json` graphics overrides through **Root** or
-[**Shizuku**](https://github.com/RikkaApps/Shizuku), stop Roblox so it can
-re-read local settings, and help you open the phone's display settings.
+A rootless Android game performance companion. It uses **Shizuku** by default,
+so a rooted phone is not required. It includes Roblox and **Mobile Legends:
+Bang Bang** (`com.mobile.legends`) profiles, plus a picker for other installed
+launchable apps.
 
-**Important:** this app cannot force Roblox to render at 120 FPS. The reliable
-cap control on Android is Roblox's own **Settings → Frame Rate** menu. The
-client may ignore local configuration files, and a high FPS cap is still
-limited by the screen, game, hardware, heat, and power-saving settings.
+## What the booster can—and cannot—do
 
-Package: `official.fps.changer` • App name: **FPS Changer**
+There is no universal Android API that forces every game to render at a chosen
+FPS. Each game's own frame-rate menu, display refresh rate, game load, thermal
+throttling, and power settings remain in control. This app does not inject into
+games, edit protected game data, or promise an FPS unlock.
 
-## Why the old version did not change FPS
+- On **Android 12+**, it requests Android's **Game Mode: Performance** for the
+  selected app. This is only applied when the OS and app support that mode; the
+  app reports when it is unavailable. **Reset game mode** requests Standard.
+- **Roblox:** the app can write best-effort `ClientAppSettings.json` graphics
+  overrides. Roblox may ignore local flags; set **Settings → Frame Rate** in
+  Roblox itself. Root mode can additionally access private files, but is
+  optional.
+- **Mobile Legends and other apps:** the app can request Android Game Mode,
+  then stop and optionally launch the selected app through Shizuku. It does not
+  write Roblox flags or modify MLBB/other game files. Set frame rate and
+  graphics inside the game. On Samsung devices, Game Booster's Performance
+  option may also help if the phone offers it.
+
+## Features
+
+- Shizuku-first access; no root needed for normal game actions.
+- Roblox and Mobile Legends profiles, plus discovery of other installed
+  launchable apps.
+- Best-effort Android Game Mode performance request and reset, when supported.
+- Detects current and maximum display refresh rate, Battery Saver state, and
+  Android thermal status.
+- Limits the Roblox FPS dropdown to refresh rates supported by the display.
+- Opens Android Display settings and shows per-game settings tips.
+- For Roblox only: Max FPS / Balanced / Keep graphics presets, shared config
+  write, status, and remove actions.
+
+## Usage
+
+1. Start the Shizuku service and open Game FPS Booster.
+2. Leave **Shizuku** selected and grant permission when prompted.
+3. Select Roblox, Mobile Legends, or another installed app.
+4. For Roblox, choose a preset and apply. For Mobile Legends/other apps, use
+   **Boost & Launch Game** to request Performance mode if supported, restart,
+   and open the app. **Set performance mode** only requests the OS mode.
+5. Configure FPS/Graphics inside the game. Check the displayed current/max Hz;
+   use **Open display settings** to choose the highest refresh mode available.
+   Turn off Battery Saver and let the phone cool if it is throttling.
+6. **Reset game mode** returns the selected app to Android's Standard mode when
+   the device supports it. **Remove override** is Roblox-only.
+
+## Roblox implementation notes
 
 The original app only wrote `DFIntTaskSchedulerTargetFps`. Roblox removed that
-flag from the player-client allowlist on **29 Sep 2025**, so current builds
-silently ignore it. A successful file write therefore does not mean the game
-accepted the setting.
+flag from the player-client allowlist on **29 Sep 2025**, so current clients
+silently ignore it. The Roblox profile keeps the legacy flag for older clients
+and requests lower rendering detail through allowlisted flags, but these are
+best-effort. The native in-game **Settings → Frame Rate** menu is authoritative.
 
-FPS Changer still writes that legacy flag for older clients, and offers
-**Max FPS**, **Balanced**, and **Keep gfx** presets. The first two request
-lower graphics workload through published allowlisted rendering flags
-(texture quality, CSG level of detail, grass, MSAA, and graphics quality).
-However, Roblox can ignore local `ClientAppSettings.json` on Android, so these
-presets are best-effort and are not a frame-rate unlock.
-
-It attempts these file locations:
-
-- `/data/local/tmp/ClientAppSettings.json` (Root or Shizuku)
-- `/data/data/com.roblox.client/files/exe/ClientSettings/ClientAppSettings.json` (Root only)
-
-With Root, the app also makes an **experimental** attempt to edit
-`FramerateCap` in a `GlobalBasicSettings*.xml` file if one is present. Android's
-use of that XML for the cap is undocumented; Roblox may ignore or overwrite
-it. Before its first edit, the app saves a `.fpschanger.bak` copy. **Remove**
-restores that backup. Treat the in-game setting as authoritative.
-
-## Usage (Shizuku; no root required)
-
-1. Install the APK and start the Shizuku service.
-2. Open FPS Changer, leave **Shizuku** selected (it is the default), and grant
-   the app permission when Shizuku asks. Root is not required for the shared
-   config write or Roblox force-stop.
-3. Choose one of the supported FPS options (or **Use my screen's Hz**), then
-   select a graphics preset. Tap **Apply & Launch Roblox**.
-4. **Inside Roblox:** top-left icon → **Settings → Frame Rate** → choose the
-   highest option shown for your device. Also set **Graphics to Manual** and
-   lower it to reduce rendering load.
-5. In phone **Display settings**, enable 120 Hz / Adaptive if your device
-   supports it. Turn off Battery Saver while playing.
-6. **Status** prints the shared config file. Root-only private files and the
-   experimental XML edit are intentionally skipped in Shizuku mode.
-
-If an older APK reports `process hasn't exited`, update to the newest build.
-The earlier Shizuku runner used an unsupported timed-wait call; the new build
-uses Shizuku's supported blocking wait with its own timeout handling.
-
-## If Roblox still shows ~20–30 FPS
-
-Check these in order:
-
-- Verify Roblox's **in-game Frame Rate** is set to the highest available option.
-- Verify the phone display is actually running at 90/120 Hz; the display
-  setting or battery-saving mode can keep it at 60 Hz.
-- Turn off Battery Saver, set Roblox Graphics to Manual + low, and test a
-  lightweight game while the phone is cool.
-- Local JSON flags may be ignored by the current Roblox Android client. If the
-  native cap and display are set correctly, game load, thermal throttling, or
-  device limits can still keep FPS below the selected cap. This app cannot
-  bypass those limits.
+The shared path attempted through Shizuku is
+`/data/local/tmp/ClientAppSettings.json`. Root mode additionally attempts the
+private path and a backed-up experimental `GlobalBasicSettings*.xml` edit.
+Android's use of that XML for frame rate is undocumented; do not rely on it.
 
 ## Build
 
-GitHub Actions builds a debug APK (Actions → **Build APK** → **Run workflow**
-→ download `FpsChanger-debug-apk`). Locally:
+GitHub Actions builds a debug APK when this branch is updated. Open the
+repository's **Actions → Build APK** run and download the
+`GameFPSBooster-debug-apk` artifact. The workflow can also be run manually.
 
 ```bash
 gradle assembleDebug
 ```
 
-APK output: `app/build/outputs/apk/debug/`
-
 ## Notes
 
-- Roblox controls which local FFlags it accepts and may change the allowlist or
-  configuration behavior at any time.
-- Modifying Roblox's local files may conflict with Roblox's Terms of Use. Use
-  at your own risk. This project is not affiliated with Roblox.
+- Roblox, Mobile Legends, and their publishers are not affiliated with this
+  project. Game and Android updates can change behavior.
+- Modifying game settings may be subject to each game's terms. Use at your own
+  risk. The app only uses Shizuku shell operations, Android Game Mode when
+  available, and the optional Roblox local configuration paths above.
 
 ## Credits
 

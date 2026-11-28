@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Lets the app detect whether Roblox is installed (Android 11+). -->
+    <!-- Only expose the two named game targets and launchable apps for the picker. -->
     <queries>
         <package android:name="com.roblox.client" />
+        <package android:name="com.mobile.legends" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

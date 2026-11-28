@@ -1,9 +1,11 @@
 package official.fps.changer
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import android.widget.ArrayAdapter
@@ -12,34 +14,56 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import rikka.shizuku.Shizuku
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
+
+    private enum class Preset { MAX, BALANCED, KEEP }
+    private enum class GameKind { ROBLOX, MOBILE_LEGENDS, OTHER }
+
+    private data class GameTarget(
+        val name: String,
+        val packageName: String,
+        val kind: GameKind
+    )
 
     private companion object {
         const val FILE_TMP = "/data/local/tmp/ClientAppSettings.json"
         const val DIR_PRIVATE = "/data/data/com.roblox.client/files/exe/ClientSettings"
         const val FILE_PRIVATE = "$DIR_PRIVATE/ClientAppSettings.json"
         const val ROBLOX = "com.roblox.client"
-        // Roblox's Android menu supports up to 120 FPS on compatible devices.
+        const val MOBILE_LEGENDS = "com.mobile.legends"
         val FPS_VALUES = listOf(30, 60, 90, 120)
     }
 
-    private enum class Preset { MAX, BALANCED, KEEP }
-
     private lateinit var modeToggle: MaterialButtonToggleGroup
     private lateinit var presetToggle: MaterialButtonToggleGroup
+    private lateinit var gameDropdown: MaterialAutoCompleteTextView
     private lateinit var fpsDropdown: MaterialAutoCompleteTextView
     private lateinit var logView: TextView
     private lateinit var screenInfoView: TextView
+    private lateinit var gameGuideView: TextView
+    private lateinit var actionHintView: TextView
+    private lateinit var robloxControls: View
+    private lateinit var btnApplyLaunch: MaterialButton
+    private lateinit var btnApply: MaterialButton
+    private lateinit var btnRemove: MaterialButton
+
+    private var gameTargets: List<GameTarget> = emptyList()
+    private lateinit var selectedTarget: GameTarget
+    private var currentRefreshHz = 60
+    private var maxSupportedHz = 60
+    private var fpsChoices = listOf(30, 60)
 
     private val permListener = Shizuku.OnRequestPermissionResultListener { _, result ->
         log(
             if (result == PackageManager.PERMISSION_GRANTED) {
-                "Shizuku permission granted. Tap the button again."
+                "Shizuku permission granted. Tap the action again."
             } else {
                 "Shizuku permission denied."
             }
@@ -51,7 +75,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // Keep content clear of the status/navigation bars.
         val root = findViewById<View>(R.id.root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(
@@ -63,58 +86,74 @@ class MainActivity : AppCompatActivity() {
 
         modeToggle = findViewById(R.id.modeToggle)
         presetToggle = findViewById(R.id.presetToggle)
+        gameDropdown = findViewById(R.id.gameDropdown)
         fpsDropdown = findViewById(R.id.fpsDropdown)
         logView = findViewById(R.id.logView)
         screenInfoView = findViewById(R.id.screenInfoView)
+        gameGuideView = findViewById(R.id.gameGuideView)
+        actionHintView = findViewById(R.id.actionHintView)
+        robloxControls = findViewById(R.id.robloxControls)
+        btnApplyLaunch = findViewById(R.id.btnApplyLaunch)
+        btnApply = findViewById(R.id.btnApply)
+        btnRemove = findViewById(R.id.btnRemove)
 
-        val hz = detectedHz()
-        fpsDropdown.setAdapter(
+        updateDisplayRates()
+        gameTargets = findGameTargets()
+        selectedTarget = chooseDefaultTarget()
+        gameDropdown.setAdapter(
             ArrayAdapter(
                 this,
                 android.R.layout.simple_dropdown_item_1line,
-                FPS_VALUES.map { "$it FPS" }
+                gameTargets.map { it.name }
             )
         )
-        // Pick the closest supported Roblox FPS option for this display.
-        val defaultFps = FPS_VALUES.minByOrNull { kotlin.math.abs(it - hz) } ?: 120
-        fpsDropdown.setText("$defaultFps FPS", false)
-        screenInfoView.text = "Your screen: $hz Hz • Roblox: ${if (isRobloxInstalled()) "installed" else "NOT installed"}"
+        gameDropdown.setText(selectedTarget.name, false)
+        updateFpsChoices()
+        updateSelectedGameUi()
+
+        gameDropdown.setOnItemClickListener { _, _, position, _ ->
+            gameTargets.getOrNull(position)?.let { target ->
+                selectedTarget = target
+                updateSelectedGameUi()
+                log("Selected ${target.name}. Review its game tips, then choose an action.")
+            }
+        }
 
         findViewById<View>(R.id.btnUseScreenHz).setOnClickListener {
-            val target = FPS_VALUES.minByOrNull { kotlin.math.abs(it - hz) } ?: 120
-            fpsDropdown.setText("$target FPS", false)
-            log("Set FPS to $target (closest supported option for your ${hz} Hz screen). Tap Apply & Launch.")
+            val fps = fpsChoices.minByOrNull { abs(it - currentRefreshHz) } ?: fpsChoices.last()
+            fpsDropdown.setText("$fps FPS", false)
+            log("Selected $fps FPS, closest to the display's current ${currentRefreshHz} Hz rate.")
         }
         findViewById<View>(R.id.btnDisplaySettings).setOnClickListener {
             try {
                 startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
             } catch (_: Exception) {
-                log("Could not open Display settings. Open your phone's Settings app and set refresh rate to 120 Hz / Adaptive.")
+                log("Open phone Settings > Display and enable its highest refresh-rate option, if available.")
             }
         }
 
         Shizuku.addRequestPermissionResultListener(permListener)
-
-        findViewById<View>(R.id.btnApplyLaunch).setOnClickListener {
-            applyFps(launchAfter = true)
-        }
-        findViewById<View>(R.id.btnApply).setOnClickListener {
-            applyFps(launchAfter = false)
-        }
+        findViewById<View>(R.id.btnApplyLaunch).setOnClickListener { applySelectedGame(launchAfter = true) }
+        findViewById<View>(R.id.btnApply).setOnClickListener { applySelectedGame(launchAfter = false) }
         findViewById<View>(R.id.btnRemove).setOnClickListener {
-            removeOverride()
+            if (selectedTarget.kind == GameKind.ROBLOX) removeRobloxOverride() else resetGameMode()
         }
-        findViewById<View>(R.id.btnStatus).setOnClickListener {
-            showStatus()
-        }
+        findViewById<View>(R.id.btnStatus).setOnClickListener { showStatus() }
 
         log(
-            "FPS Changer ready.\n" +
-                "Screen: $hz Hz • Device: ${Build.MANUFACTURER} ${Build.MODEL} " +
-                "(Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})\n" +
-                "Roblox: ${if (isRobloxInstalled()) "installed" else "NOT installed — install Roblox first"}\n" +
-                "Pick Root or Shizuku, choose FPS + preset, then tap Apply & Launch."
+            "Ready • ${selectedTarget.name}: ${if (isPackageInstalled(selectedTarget.packageName)) "installed" else "not installed"}\n" +
+                "Shizuku is selected by default; root is not required. Select a game or app above."
         )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::screenInfoView.isInitialized) {
+            val previousFps = fpsDropdown.text.toString().filter { it.isDigit() }.toIntOrNull()
+            updateDisplayRates()
+            updateFpsChoices(previousFps)
+            updateDeviceInfo()
+        }
     }
 
     override fun onDestroy() {
@@ -122,28 +161,128 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // ---------- device helpers ----------
-
     @Suppress("DEPRECATION")
-    private fun detectedHz(): Int = try {
-        windowManager.defaultDisplay.refreshRate.roundToInt().coerceIn(30, 360)
-    } catch (_: Throwable) {
-        120
+    private fun updateDisplayRates() {
+        try {
+            val display = windowManager.defaultDisplay
+            currentRefreshHz = display.refreshRate.roundToInt().coerceAtLeast(30)
+            maxSupportedHz = display.supportedModes
+                .maxOfOrNull { it.refreshRate.roundToInt() }
+                ?.coerceAtLeast(currentRefreshHz)
+                ?: currentRefreshHz
+        } catch (_: Throwable) {
+            currentRefreshHz = 60
+            maxSupportedHz = 60
+        }
+    }
+
+    private fun updateFpsChoices(preserve: Int? = null) {
+        fpsChoices = FPS_VALUES.filter { it <= maxSupportedHz }.ifEmpty { listOf(30) }
+        fpsDropdown.setAdapter(
+            ArrayAdapter(
+                this,
+                android.R.layout.simple_dropdown_item_1line,
+                fpsChoices.map { "$it FPS" }
+            )
+        )
+        val chosen = preserve?.takeIf { it in fpsChoices }
+            ?: fpsChoices.minByOrNull { abs(it - currentRefreshHz) }
+            ?: fpsChoices.last()
+        fpsDropdown.setText("$chosen FPS", false)
     }
 
     @Suppress("DEPRECATION")
-    private fun isRobloxInstalled(): Boolean = try {
-        packageManager.getPackageInfo(ROBLOX, 0)
+    private fun findGameTargets(): List<GameTarget> {
+        val known = linkedMapOf(
+            ROBLOX to GameTarget("Roblox", ROBLOX, GameKind.ROBLOX),
+            MOBILE_LEGENDS to GameTarget("Mobile Legends: Bang Bang", MOBILE_LEGENDS, GameKind.MOBILE_LEGENDS)
+        )
+        val discovered = linkedMapOf<String, GameTarget>()
+        try {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (resolveInfo in packageManager.queryIntentActivities(launcherIntent, 0)) {
+                val appInfo = resolveInfo.activityInfo?.applicationInfo ?: continue
+                val pkg = appInfo.packageName ?: continue
+                if (pkg == packageName || pkg == "moe.shizuku.privileged.api" || pkg in known || pkg in discovered) continue
+                val isSystemApp = appInfo.flags and
+                    (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                if (isSystemApp) continue
+                val label = appInfo.loadLabel(packageManager)?.toString()?.trim().orEmpty()
+                if (label.isEmpty()) continue
+                discovered[pkg] = GameTarget(label, pkg, GameKind.OTHER)
+            }
+        } catch (_: Throwable) {
+            // Known game profiles remain available even if package visibility is limited.
+        }
+        return known.values.toList() + discovered.values.sortedBy { it.name.lowercase() }
+    }
+
+    private fun chooseDefaultTarget(): GameTarget =
+        gameTargets.firstOrNull { it.kind == GameKind.ROBLOX && isPackageInstalled(it.packageName) }
+            ?: gameTargets.firstOrNull { it.kind == GameKind.MOBILE_LEGENDS && isPackageInstalled(it.packageName) }
+            ?: gameTargets.firstOrNull { it.kind == GameKind.OTHER && isPackageInstalled(it.packageName) }
+            ?: gameTargets.first()
+
+    @Suppress("DEPRECATION")
+    private fun isPackageInstalled(pkg: String): Boolean = try {
+        packageManager.getPackageInfo(pkg, 0)
         true
     } catch (_: Throwable) {
         false
     }
 
-    private fun selectedFps(): Int {
-        val parsed = fpsDropdown.text.toString().filter { it.isDigit() }.toIntOrNull()
-        return parsed?.takeIf { it in FPS_VALUES }
-            ?: FPS_VALUES.minByOrNull { kotlin.math.abs(it - detectedHz()) }
-            ?: 120
+    private fun updateSelectedGameUi() {
+        val isRoblox = selectedTarget.kind == GameKind.ROBLOX
+        robloxControls.visibility = if (isRoblox) View.VISIBLE else View.GONE
+        btnRemove.visibility = View.VISIBLE
+        btnRemove.text = if (isRoblox) "Remove override" else "Reset game mode"
+        btnApplyLaunch.text = if (isRoblox) "Apply & Launch Roblox" else "Boost & Launch Game"
+        btnApply.text = if (isRoblox) "Apply only" else "Set performance mode"
+        actionHintView.text = if (isRoblox) {
+            "Requests Android Game Mode performance if supported, writes best-effort Roblox settings, then restarts the game."
+        } else {
+            "Requests Android Game Mode performance if supported. The game's own FPS/graphics settings still control its cap; no game files are modified."
+        }
+        gameGuideView.text = gameGuide(selectedTarget)
+        updateDeviceInfo()
+    }
+
+    private fun gameGuide(target: GameTarget): String = when (target.kind) {
+        GameKind.ROBLOX ->
+            "Roblox: in the game, open the top-left menu > Settings > Frame Rate and select the highest option shown. Set Graphics to Manual and lower it if FPS dips. The local config is best-effort and may be ignored by Roblox."
+        GameKind.MOBILE_LEGENDS ->
+            "Mobile Legends: open Settings > Graphics and choose the highest Frame Rate option available. If it stutters, lower graphics quality and close overlays. This app requests Android's Game Mode performance profile when supported; Samsung Game Booster's Performance option may also help if available. It cannot unlock unsupported frame rates or edit MLBB's protected files."
+        GameKind.OTHER ->
+            "${target.name}: use the game's own Frame Rate / Graphics settings and lower effects if it stutters. FPS Changer requests Android Game Mode performance when supported, and can stop/launch the app through Shizuku; it never assumes or writes game-specific config files."
+    }
+
+    private fun updateDeviceInfo() {
+        if (!::screenInfoView.isInitialized) return
+        val installed = if (isPackageInstalled(selectedTarget.packageName)) "installed" else "not installed"
+        val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+        val saver = if (powerManager?.isPowerSaveMode == true) "ON" else "off"
+        val thermal = thermalSummary(powerManager)
+        screenInfoView.text =
+            "Display: $currentRefreshHz Hz now / $maxSupportedHz Hz max • Battery saver: $saver • Thermal: $thermal\n" +
+                "${selectedTarget.name}: $installed"
+    }
+
+    private fun thermalSummary(powerManager: PowerManager?): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || powerManager == null) return "unknown"
+        return try {
+            when (powerManager.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE -> "normal"
+                PowerManager.THERMAL_STATUS_LIGHT -> "warm"
+                PowerManager.THERMAL_STATUS_MODERATE -> "hot"
+                PowerManager.THERMAL_STATUS_SEVERE,
+                PowerManager.THERMAL_STATUS_CRITICAL,
+                PowerManager.THERMAL_STATUS_EMERGENCY,
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "very hot"
+                else -> "unknown"
+            }
+        } catch (_: Throwable) {
+            "unknown"
+        }
     }
 
     private fun currentMode(): Mode =
@@ -155,38 +294,38 @@ class MainActivity : AppCompatActivity() {
         else -> Preset.MAX
     }
 
-    /** Returns true if the chosen backend is usable; otherwise shows why. */
+    private fun selectedFps(): Int {
+        val parsed = fpsDropdown.text.toString().filter { it.isDigit() }.toIntOrNull()
+        return parsed?.takeIf { it in fpsChoices } ?: fpsChoices.last()
+    }
+
+    /** Requests the platform's performance/baseline game mode when Android exposes it. */
+    private fun setAndroidGameMode(target: GameTarget, mode: Mode, performance: Boolean): ShResult? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val gameMode = if (performance) "performance" else "standard"
+        return Sh.run(mode, "cmd game mode $gameMode ${shellQuote(target.packageName)}")
+    }
+
+    /** Returns true if the selected backend is ready. */
     private fun ready(mode: Mode): Boolean {
-        if (mode == Mode.ROOT) return true // libsu reports root failure with a clear message
+        if (mode == Mode.ROOT) return true
         if (!Shizuku.pingBinder()) {
-            log("Shizuku is not running. Start it first in the Shizuku app.")
+            log("Shizuku is not running. Start its service, then try again.")
             return false
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             Shizuku.requestPermission(1)
-            log("Requesting Shizuku permission...")
+            log("Requesting Shizuku permission. Grant it, then tap the action again.")
             return false
         }
         return true
     }
 
-    // ---------- config ----------
-
-    /**
-     * Builds ClientAppSettings.json.
-     *
-     * DFIntTaskSchedulerTargetFps is kept for older clients / Studio, but
-     * Roblox removed it from the player-client allowlist on 29 Sep 2025, so
-     * current builds silently ignore it. MAX / BALANCED also request lower
-     * rendering detail through published allowlisted flags, but Roblox may
-     * ignore local ClientAppSettings on Android. These flags cannot override
-     * the native in-game cap, device refresh rate, or hardware/thermal limits.
-     */
-    private fun buildJson(fps: Int, preset: Preset): String {
+    private fun buildRobloxJson(fps: Int, preset: Preset): String {
         val sb = StringBuilder()
         sb.append("{\"DFIntTaskSchedulerTargetFps\":").append(fps)
         when (preset) {
-            Preset.KEEP -> Unit // cap only, original graphics
+            Preset.KEEP -> Unit
             Preset.MAX -> {
                 sb.append(",\"DFFlagTextureQualityOverrideEnabled\":true")
                 sb.append(",\"DFIntTextureQualityOverride\":1")
@@ -210,23 +349,42 @@ class MainActivity : AppCompatActivity() {
                 sb.append(",\"DFIntDebugFRMQualityLevelOverride\":5")
             }
         }
-        sb.append("}")
-        return sb.toString()
+        return sb.append("}").toString()
     }
 
-    // ---------- actions ----------
+    private fun applySelectedGame(launchAfter: Boolean) {
+        val target = selectedTarget
+        if (!isPackageInstalled(target.packageName)) {
+            log("${target.name} is not installed. Install it, then choose it again.")
+            return
+        }
+        if (target.kind == GameKind.ROBLOX) {
+            applyRoblox(target, launchAfter)
+        } else {
+            restartOtherGame(target, launchAfter)
+        }
+    }
 
-    private fun applyFps(launchAfter: Boolean) {
+    private fun applyRoblox(target: GameTarget, launchAfter: Boolean) {
         val mode = currentMode()
         val fps = selectedFps()
         val preset = selectedPreset()
-        val json = buildJson(fps, preset)
+        val json = buildRobloxJson(fps, preset)
         val totalSteps = if (mode == Mode.ROOT) 4 else 2
-        log("Applying $fps FPS (preset ${preset.name}) via ${mode.name}...\nJSON: $json")
+        log("Preparing Roblox at $fps FPS (preset ${preset.name}) via ${mode.name}...\nJSON: $json")
         Thread {
             if (!ready(mode)) return@Thread
 
-            // Shared path is the Shizuku-supported location; no root is needed.
+            val gameMode = setAndroidGameMode(target, mode, performance = true)
+            if (gameMode == null) {
+                appendLog("\nAndroid Game Mode needs Android 12+; skipping it.")
+            } else {
+                appendLog(
+                    if (gameMode.ok) "\nAndroid Game Mode: performance requested. ${gameMode.out}"
+                    else "\nAndroid Game Mode unavailable for Roblox on this device; continuing. ${gameMode.out}"
+                )
+            }
+
             appendLog("\n[1/$totalSteps] Writing $FILE_TMP ...")
             val shared = Sh.run(
                 mode,
@@ -237,11 +395,10 @@ class MainActivity : AppCompatActivity() {
             var configWritten = shared.ok
 
             if (mode == Mode.ROOT) {
-                // Private path — Root only (shell cannot enter /data/data/...).
                 appendLog("\n[2/4] Writing $FILE_PRIVATE ...")
                 val privateWrite = Sh.run(
                     mode,
-                    "owner=\$(stat -c '%u:%g' /data/data/com.roblox.client) && " +
+                    "owner=\$(stat -c '%u:%g' /data/data/$ROBLOX) && " +
                         "mkdir -p $DIR_PRIVATE && printf '%s' '$json' > $FILE_PRIVATE " +
                         "&& chmod 644 $FILE_PRIVATE && chown \$owner $DIR_PRIVATE $FILE_PRIVATE " +
                         "&& (restorecon -RF $DIR_PRIVATE 2>/dev/null || true) " +
@@ -250,86 +407,125 @@ class MainActivity : AppCompatActivity() {
                 appendLog(if (privateWrite.ok) "OK:\n${privateWrite.out}" else "FAILED:\n${privateWrite.out}")
                 configWritten = configWritten || privateWrite.ok
 
-                // Experimental Root-only patch. Android's use of this XML is
-                // undocumented; keep a first-write backup so Remove can restore it.
-                appendLog("\n[3/4] Checking GlobalBasicSettings frame-rate file (experimental) ...")
+                appendLog("\n[3/4] Checking experimental Roblox frame-rate file ...")
                 val find = Sh.run(
                     mode,
-                    "find /data/data/com.roblox.client -name 'GlobalBasicSettings*.xml' 2>/dev/null"
+                    "find /data/data/$ROBLOX -name 'GlobalBasicSettings*.xml' 2>/dev/null"
                 )
                 val files = find.out.lines().map { it.trim() }.filter { it.isNotEmpty() }
                 if (files.isEmpty()) {
-                    appendLog(
-                        "No GlobalBasicSettings XML found. This optional patch is not required; " +
-                            "use Roblox Settings > Frame Rate as the reliable control."
-                    )
+                    appendLog("No GlobalBasicSettings XML found; skipping optional experimental patch.")
                 } else {
-                    for (f in files) {
-                        val safe = f.replace("'", "'\\''")
-                        val backup = "$safe.fpschanger.bak"
+                    for (file in files) {
+                        val safe = shellQuote(file)
+                        val backup = shellQuote("$file.fpschanger.bak")
                         val patch = Sh.run(
                             mode,
-                            "owner=\$(stat -c '%u:%g' /data/data/com.roblox.client) || exit 1; " +
-                                "if grep -q '<int name=\"FramerateCap\">[0-9]*</int>' '$safe'; then " +
-                                "if [ ! -f '$backup' ]; then cp -p '$safe' '$backup' || exit 1; fi; " +
+                            "owner=\$(stat -c '%u:%g' /data/data/$ROBLOX) || exit 1; " +
+                                "if grep -q '<int name=\"FramerateCap\">[0-9]*</int>' $safe; then " +
+                                "if [ ! -f $backup ]; then cp -p $safe $backup || exit 1; fi; " +
                                 "sed -i 's/<int name=\"FramerateCap\">[0-9]*<\\/int>/" +
-                                "<int name=\"FramerateCap\">$fps<\\/int>/' '$safe' " +
-                                "&& chown \$owner '$safe' " +
-                                "&& (restorecon '$safe' 2>/dev/null || true) " +
+                                "<int name=\"FramerateCap\">$fps<\\/int>/' $safe " +
+                                "&& chown \$owner $safe " +
+                                "&& (restorecon $safe 2>/dev/null || true) " +
                                 "&& echo 'Experimental patch written; original backup saved'; " +
-                                "else echo 'FramerateCap element not found; file left unchanged'; fi"
+                                "else echo 'FramerateCap element not found; file unchanged'; fi"
                         )
-                        appendLog("$f:\n${if (patch.ok) "OK" else "FAILED"}: ${patch.out}")
+                        appendLog("$file:\n${if (patch.ok) "OK" else "FAILED"}: ${patch.out}")
                     }
                 }
             }
 
             if (!configWritten) {
-                appendLog(
-                    "\nNo config file was written. Roblox was not stopped or launched. " +
-                        "Check that Shizuku is running and FPS Changer has permission."
-                )
+                appendLog("\nNo Roblox config was written. Roblox was not stopped or launched. Check Shizuku service and permission.")
                 return@Thread
             }
 
             val stopStep = if (mode == Mode.ROOT) 4 else 2
             appendLog("\n[$stopStep/$totalSteps] Force-stopping Roblox ...")
-            val stopped = Sh.run(mode, "am force-stop $ROBLOX && echo 'Roblox force-stopped'")
+            val stopped = Sh.run(mode, "am force-stop ${shellQuote(ROBLOX)} && echo 'Roblox force-stopped'")
             appendLog(if (stopped.ok) "OK:\n${stopped.out}" else "FAILED:\n${stopped.out}")
             if (!stopped.ok) {
-                appendLog("\nConfig was written, but Roblox could not be force-stopped. Close Roblox manually, then launch it again.")
+                appendLog("\nConfig was written, but Roblox could not be stopped. Close it manually, then reopen it.")
                 return@Thread
             }
 
             appendLog(
-                "\nDone. No root is required in Shizuku mode. In Roblox, open " +
-                    "the top-left icon > Settings > Frame Rate and choose the highest " +
-                    "option shown. Also set Graphics to Manual + low and disable Battery Saver."
+                "\nDone. Inside Roblox open the top-left menu > Settings > Frame Rate " +
+                    "and choose the highest option shown. The local flags may be ignored by Roblox."
             )
-            if (launchAfter) {
-                runOnUiThread { launchRoblox() }
-            }
+            if (launchAfter) runOnUiThread { launchTarget(target) }
         }.start()
     }
 
-    private fun removeOverride() {
+    private fun restartOtherGame(target: GameTarget, launchAfter: Boolean) {
         val mode = currentMode()
-        log("Removing override via ${mode.name}...")
+        log("Preparing ${target.name} via ${mode.name}. No game files will be changed.")
         Thread {
             if (!ready(mode)) return@Thread
-            val r1 = Sh.run(
-                mode,
-                "rm -f $FILE_TMP && am force-stop $ROBLOX && echo 'Shared config removed; Roblox stopped'"
-            )
-            appendLog(if (r1.ok) "OK:\n${r1.out}" else "FAILED:\n${r1.out}")
-            if (mode == Mode.ROOT) {
-                val r2 = Sh.run(mode, "rm -f $FILE_PRIVATE && echo 'Private config removed'")
-                appendLog(if (r2.ok) "Private path: ${r2.out}" else "Private path failed: ${r2.out}")
 
+            val gameMode = setAndroidGameMode(target, mode, performance = true)
+            if (gameMode == null) {
+                appendLog("Android Game Mode requires Android 12+; use the game's own performance settings.")
+            } else if (gameMode.ok) {
+                appendLog("Android Game Mode: performance requested. ${gameMode.out}")
+            } else {
+                appendLog("Android Game Mode is unavailable for ${target.name} on this device; continuing with in-game settings. ${gameMode.out}")
+            }
+
+            if (!launchAfter) {
+                appendLog("\nNo game files were changed. Set the Frame Rate / Graphics inside ${target.name}.")
+                return@Thread
+            }
+
+            appendLog("\nStopping ${target.name} before launch ...")
+            val result = Sh.run(
+                mode,
+                "am force-stop ${shellQuote(target.packageName)} && echo 'Stopped ${target.name}'"
+            )
+            appendLog(if (result.ok) "OK:\n${result.out}" else "FAILED:\n${result.out}")
+            if (!result.ok) {
+                appendLog("\nCould not restart this app. Check that Shizuku is running and permission is granted.")
+                return@Thread
+            }
+            appendLog(
+                "\nNo game files were modified. Configure FPS / Graphics in ${target.name}; " +
+                    "launching it now."
+            )
+            runOnUiThread { launchTarget(target) }
+        }.start()
+    }
+
+    private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
+
+    private fun removeRobloxOverride() {
+        if (selectedTarget.kind != GameKind.ROBLOX) {
+            log("There is no Roblox override for the selected app.")
+            return
+        }
+        val mode = currentMode()
+        val target = selectedTarget
+        log("Removing Roblox's local override via ${mode.name}...")
+        Thread {
+            if (!ready(mode)) return@Thread
+            val gameMode = setAndroidGameMode(target, mode, performance = false)
+            if (gameMode == null) {
+                appendLog("Android Game Mode reset requires Android 12+.")
+            } else {
+                appendLog(if (gameMode.ok) "Game mode reset:\n${gameMode.out}" else "Game mode reset unavailable:\n${gameMode.out}")
+            }
+            val shared = Sh.run(
+                mode,
+                "rm -f $FILE_TMP && am force-stop ${shellQuote(ROBLOX)} && echo 'Shared config removed; Roblox stopped'"
+            )
+            appendLog(if (shared.ok) "OK:\n${shared.out}" else "FAILED:\n${shared.out}")
+            if (mode == Mode.ROOT) {
+                val privateConfig = Sh.run(mode, "rm -f $FILE_PRIVATE && echo 'Private config removed'")
+                appendLog(if (privateConfig.ok) "Private config: ${privateConfig.out}" else "Private config failed: ${privateConfig.out}")
                 val restore = Sh.run(
                     mode,
-                    "owner=\$(stat -c '%u:%g' /data/data/com.roblox.client) || exit 1; " +
-                        "find /data/data/com.roblox.client -type f " +
+                    "owner=\$(stat -c '%u:%g' /data/data/$ROBLOX) || exit 1; " +
+                        "find /data/data/$ROBLOX -type f " +
                         "-name 'GlobalBasicSettings*.xml.fpschanger.bak' 2>/dev/null | " +
                         "while IFS= read -r bak; do " +
                         "target=\"\${bak%.fpschanger.bak}\"; " +
@@ -344,62 +540,79 @@ class MainActivity : AppCompatActivity() {
                     else "XML backup restore failed:\n${restore.out}"
                 )
             }
-            appendLog("Overrides removed. Roblox's in-game Frame Rate choice is separate; change it in Roblox Settings if needed.")
+        }.start()
+    }
+
+    private fun resetGameMode() {
+        val target = selectedTarget
+        val mode = currentMode()
+        if (!isPackageInstalled(target.packageName)) {
+            log("${target.name} is not installed.")
+            return
+        }
+        log("Resetting ${target.name} to standard Android Game Mode...")
+        Thread {
+            if (!ready(mode)) return@Thread
+            val result = setAndroidGameMode(target, mode, performance = false)
+            when {
+                result == null -> appendLog("Android Game Mode reset requires Android 12 or newer.")
+                result.ok -> appendLog("Game mode reset to standard:\n${result.out}")
+                else -> appendLog("Standard Game Mode is unavailable for this app/device:\n${result.out}")
+            }
         }.start()
     }
 
     private fun showStatus() {
+        val target = selectedTarget
         val mode = currentMode()
-        val hz = detectedHz()
-        log(
-            "Status via ${mode.name}...\n" +
-                "Screen: $hz Hz • Roblox: ${if (isRobloxInstalled()) "installed" else "NOT installed"}"
-        )
+        updateDeviceInfo()
+        log("Status for ${target.name} via ${mode.name}...")
         Thread {
             if (!ready(mode)) return@Thread
-            val statusCommand = if (mode == Mode.ROOT) {
-                "id; echo '--- shared config ---'; ls -l $FILE_TMP 2>&1; cat $FILE_TMP 2>&1; " +
-                    "echo; echo '--- private config ---'; ls -l $FILE_PRIVATE 2>&1; cat $FILE_PRIVATE 2>&1; " +
-                    "echo; echo '--- experimental FramerateCap value ---'; " +
-                    "find /data/data/com.roblox.client -name 'GlobalBasicSettings*.xml' " +
-                    "-exec grep -H 'FramerateCap' {} \\; 2>/dev/null | head -20; " +
-                    "echo '--- FPS Changer XML backups ---'; " +
-                    "find /data/data/com.roblox.client -name 'GlobalBasicSettings*.xml.fpschanger.bak' " +
-                    "2>/dev/null | head -20"
+            val command = if (target.kind == GameKind.ROBLOX) {
+                if (mode == Mode.ROOT) {
+                    "id; echo '--- shared Roblox config ---'; ls -l $FILE_TMP 2>&1; cat $FILE_TMP 2>&1; " +
+                        "echo; echo '--- private Roblox config ---'; ls -l $FILE_PRIVATE 2>&1; cat $FILE_PRIVATE 2>&1; " +
+                        "echo; echo '--- experimental FramerateCap ---'; " +
+                        "find /data/data/$ROBLOX -name 'GlobalBasicSettings*.xml' " +
+                        "-exec grep -H 'FramerateCap' {} \\; 2>/dev/null | head -20; " +
+                        "echo '--- XML backups ---'; find /data/data/$ROBLOX " +
+                        "-name 'GlobalBasicSettings*.xml.fpschanger.bak' 2>/dev/null | head -20"
+                } else {
+                    "id; echo '--- shared Roblox config ---'; ls -l $FILE_TMP 2>&1; cat $FILE_TMP 2>&1"
+                }
             } else {
-                "id; echo '--- shared config ---'; ls -l $FILE_TMP 2>&1; cat $FILE_TMP 2>&1; " +
-                    "echo 'Private config and XML status require Root; Shizuku shell cannot read /data/data.'"
+                "id; echo '--- selected app path ---'; pm path ${shellQuote(target.packageName)} 2>&1; " +
+                    "echo 'No generic game settings file is written by FPS Changer.'"
             }
-            val r = Sh.run(mode, statusCommand)
-            appendLog(if (r.ok) "OK:\n${r.out}" else "FAILED:\n${r.out}")
-            appendLog(
-                "Tip: if the tmp file exists but FPS is unchanged, " +
-                    "set Frame Rate to max inside Roblox (Settings > Frame Rate) " +
-                    "and lower Graphics to Manual."
-            )
+            val gameModeStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                "; echo '--- Android Game Mode ---'; cmd game list-modes ${shellQuote(target.packageName)} 2>&1"
+            } else {
+                "; echo 'Android Game Mode is available on Android 12+'"
+            }
+            val result = Sh.run(mode, command + gameModeStatus)
+            appendLog(if (result.ok) "OK:\n${result.out}" else "FAILED:\n${result.out}")
         }.start()
     }
 
-    private fun launchRoblox() {
-        val intent = packageManager.getLaunchIntentForPackage(ROBLOX)
+    private fun launchTarget(target: GameTarget) {
+        val intent = packageManager.getLaunchIntentForPackage(target.packageName)
         if (intent != null) {
             startActivity(intent)
-            appendLog("Launched Roblox. Set Frame Rate to max in-game now.")
+            appendLog("Launched ${target.name}.")
         } else {
-            appendLog("Roblox not found. Install Roblox first, then Apply again.")
+            appendLog("${target.name} has no launch activity. Open it manually from your app drawer.")
         }
     }
 
-    // ---------- logging ----------
-
-    private fun log(msg: String) {
-        runOnUiThread { logView.text = msg }
+    private fun log(message: String) {
+        runOnUiThread { logView.text = message }
     }
 
-    private fun appendLog(msg: String) {
+    private fun appendLog(message: String) {
         runOnUiThread {
-            val prev = logView.text.toString()
-            logView.text = if (prev.isBlank() || prev == "Ready.") msg else prev + "\n" + msg
+            val previous = logView.text.toString()
+            logView.text = if (previous.isBlank() || previous == "Ready.") message else previous + "\n" + message
         }
     }
 }
